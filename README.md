@@ -2,479 +2,423 @@
 
 # ⚖️ 律枢 AI / LexHub AI
 
+**让每一个法律判断，都有据可循。**
+
+智能体驱动的法律咨询与法律服务工作台  
 **中文品牌：律枢 AI · 英文品牌：LexHub AI · 助手：小律**
 
-**下一代智能体驱动的法律咨询平台 — 多 Agent 协作 · 自主决策 · 智能记忆**
-
-> 让每一个法律判断，都有据可循。
-
-[![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.111.0-009688.svg)](https://fastapi.tiangolo.com/)
-[![Vue 3](https://img.shields.io/badge/Vue-3.5-4FC08D.svg)](https://vuejs.org/)
-[![LangChain](https://img.shields.io/badge/LangChain-0.2.6-1C3C3C.svg)](https://www.langchain.com/)
-[![LangGraph](https://img.shields.io/badge/LangGraph-0.2-FF6B6B.svg)](https://github.com/langchain-ai/langgraph)
-[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-
-**[English](README_EN.md)** | 简体中文
+[![Vue](https://img.shields.io/badge/Vue-3.5-42b883.svg)](https://vuejs.org/)
+[![Vite](https://img.shields.io/badge/Vite-8.x-646cff.svg)](https://vite.dev/)
+[![LangChain](https://img.shields.io/badge/LangChain-0.2.6-1c3c3c.svg)](https://www.langchain.com/)
+[![ChromaDB](https://img.shields.io/badge/RAG-ChromaDB-ff6b6b.svg)](https://www.trychroma.com/)
 
 </div>
 
 ---
 
-## 🏆 AI Agents Hackathon 2026 参赛项目
+## 目录
 
-本项目参加 **AI Agents Hackathon 2026**（由 HackIndia 主办），聚焦 **AI Agents & Autonomous Systems** 与 **Generative AI Applications** 赛道，展示下一代智能体在法律领域的深度应用。
-
-### 评审维度对标
-
-| 评审标准 | 项目亮点 |
-|---------|---------|
-| **Innovation & Originality** | 多 Agent 协作审查、三层记忆架构、Skills 可复用体系、NLU 自然语言提取 — 4 项创新特性 |
-| **Technical Implementation** | Agent Harness 统一工程化、100% 真正 Agent（零固定 Chain）、完整执行追踪、自动降级策略 |
-| **Real-world Usefulness** | 覆盖法律咨询/合同审查/文书生成/校对解读全流程，自然语言输入降低使用门槛 |
-| **AI Agent Capabilities** | 自主工具调用、多 Agent 并行协作、记忆召回、法规引用自动查找 — 深度显著 |
-| **Product Thinking** | 双模式交互（表单/自然语言）、智能追问、协作审查报告、调用统计仪表盘 |
-| **Presentation Quality** | 可演示完整 Trace 回放、评估指标报告、多 Agent 协作过程可视化 |
-
----
-
-## 📖 项目概述
-
-律枢 AI 是一款**智能体驱动**的法律咨询平台，突破了传统 LLM 应用的"单次问答"模式，实现了多 Agent 自主决策、协作推理、持久记忆的完整智能体工程体系。系统深度集成得理法律数据库 API，支持法规检索、案例检索、法规全文获取，结合本地知识库实现联合检索与智能缓存。
-
-### 与传统法律 AI 的核心差异
-
-| 维度 | 传统法律 AI | 律枢 AI |
-|------|-----------|------------|
-| 架构模式 | 单 LLM 调用 / 固定 Chain | **100% 自主决策 Agent** |
-| 审查模式 | 单次 LLM 输出 | **多 Agent 协作**（Planner→Executor×N→Reviewer） |
-| 记忆能力 | 无状态 / 纯内存 | **三层记忆**（工作/会话/长期） |
-| 工具调用 | 硬编码 | **统一 Registry + 权限控制** |
-| 输入方式 | 仅表单 | **表单 + 自然语言双模式** |
-| 知识来源 | 仅 API | **API + 本地知识库联合检索 + 智能缓存** |
-| 可扩展性 | 新增领域需复制文件 | **Skills 体系，新增目录即可** |
-| 可观测性 | 无 | **完整 Trace 追踪 + 调用统计** |
+- [项目演示](#项目演示)
+  - [演示视频](#演示视频)
+- [项目简介](#项目简介)
+- [核心能力](#核心能力)
+- [系统架构](#系统架构)
+- [Agent Harness](#agent-harness)
+- [知识库、记忆与引用核验](#知识库记忆与引用核验)
+- [技术栈](#技术栈)
+- [快速开始](#快速开始)
+- [配置说明](#配置说明)
+- [演示流程](#演示流程)
+- [API 概览](#api-概览)
+- [项目结构](#项目结构)
+- [安全设计](#安全设计)
+- [测试](#测试)
+- [当前边界](#当前边界)
 
 ---
 
-## ✨ 核心特性
+## 项目演示
 
-### 🤖 智能体架构（Agent Architecture）
+### 演示视频
 
-#### Agent Harness 工程化体系
-所有 Agent 统一纳入 Harness 管理，提供工具注册、执行追踪、降级策略、权限控制、上下文压缩五大核心能力：
+[![播放完整功能演示视频](assets/readme/demo-poster.png)](assets/readme/demo.mp4)
 
-```
-┌─────────────────────────────────────────────────┐
-│                  Agent Harness                    │
-│  ┌──────────┐ ┌───────┐ ┌──────────┐ ┌────────┐ │
-│  │ Registry  │ │ Trace │ │ Fallback │ │Permission│ │
-│  │ (7 tools) │ │(全链路)│ │(Agent→Chain)│ │(按Agent) │ │
-│  └──────────┘ └───────┘ └──────────┘ └────────┘ │
-│  ┌──────────────────────────────────────────────┐ │
-│  │          Context Compaction (自动压缩)         │ │
-│  └──────────────────────────────────────────────┘ │
-└─────────────────────────────────────────────────┘
-```
+- **完整版：** [MP4](assets/readme/demo.mp4) · [WebM](assets/readme/demo.webm)（约 2 分钟，覆盖全部 15 个功能模块）
+- **速览版：** [MP4](assets/readme/demo-quick.mp4) · [WebM](assets/readme/demo-quick.webm)（约 30 秒）
 
-- **Registry**：7 个工具统一注册（search_law / get_law_detail / search_case / extract_fields / clarify_missing / search_knowledge / lookup_law_references），按 Agent 粒度控制可用工具
-- **Trace**：记录每步决策（observe→think→act），含工具调用、耗时、结果，支持回放
-- **Fallback**：Agent 调用失败时自动降级为 Chain 模式，确保服务可用
-- **Permission**：每个 Agent 只能访问其权限范围内的工具
-- **Context Compaction**：超长对话自动压缩，保留关键信息
+> 视频为实际运行界面的无声屏幕演示，带片头、片尾和场景字幕。聊天区使用 markdown-it + DOMPurify 渲染 Markdown 标题、列表、引用和表格，视频中直接展示了表格渲染效果，不再要求模型回避 Markdown。
 
-#### Skills 可复用体系
-4 个重复 Agent 合并为 1 个通用法律 Agent + 6 个 Skills，新增领域只需添加一个目录：
+完整版演示流程：
 
-```
-skills/
-├── legal_consultation/    # 通用法律咨询
-│   ├── SKILL.md          # Skill 元数据
-│   └── prompt.md         # 领域提示词
-├── labor_dispute/         # 劳动纠纷维权
-├── corporate_compliance/  # 企业合规检查
-├── marriage_property/     # 婚姻与财产分割
-├── contract_review/       # 合同审查
-└── contract_draft/        # 合同起草
-```
+登录与工作台 → 法律咨询 → 劳动纠纷维权 → 企业合规检查 → 婚姻与财产分割 → 文书解读 → 合同审查 → 合同对比 → 合同起草 → 智能校对 → 文书生成 → 案件管理 → 账户设置 → 执行追踪 → API 统计。
 
-### 🧠 三层记忆架构（Memory Agent）
+### 界面截图
 
-```
-┌─────────────────────────────────────────────┐
-│              Memory Agent                     │
-│                                               │
-│  ┌─────────────┐  工作记忆（自动压缩）         │
-│  │ Working Mem  │  · 超长对话自动摘要          │
-│  │ (in-memory)  │  · 保留最近 N 轮完整上下文    │
-│  └──────┬──────┘                             │
-│         ↓                                     │
-│  ┌─────────────┐  会话记忆（持久化）           │
-│  │ Session Mem  │  · Redis/MySQL 存储          │
-│  │ (Redis/MySQL)│  · 跨轮对话历史              │
-│  └──────┬──────┘                             │
-│         ↓                                     │
-│  ┌─────────────┐  长期记忆（个性化）           │
-│  │ Long-term Mem│  · 用户画像/偏好             │
-│  │ (MySQL)      │  · 审查历史/常用模板          │
-│  └─────────────┘                             │
-└─────────────────────────────────────────────┘
-```
+以下截图来自本机实际运行的 **律枢 AI** 实例，接口连接本地 FastAPI 服务，使用演示账号与样例数据。
 
-### 🔄 多 Agent 协作审查（Collaborative Review）
+### 登录与工作台
 
-合同审查从单 Agent 单次调用升级为多 Agent 协作流程：
+| 登录页 | 工作台 |
+| --- | --- |
+| ![登录页](assets/readme/01-login.png) | ![工作台](assets/readme/02-dashboard.png) |
 
-```
-用户上传合同
-      ↓
-┌──────────┐
-│ Planner   │ → 规划审查维度与任务分配
-└────┬─────┘
-     ↓ (并行)
-┌──────────┐ ┌──────────┐ ┌──────────┐
-│Executor 1│ │Executor 2│ │Executor 3│
-│ 完整性审查│ │ 合规性审查│ │ 风险审查  │
-└────┬─────┘ └────┬─────┘ └────┬─────┘
-     ↓              ↓              ↓
-┌──────────┐
-│ Reviewer  │ → 汇总去重排序，生成最终报告
-└──────────┘
-```
+登录后进入统一工作台，可以从法律咨询、合同审查、合同起草、文书生成、案件管理等入口进入各业务模块；也可以直接进入劳动纠纷、企业合规、婚姻与财产分割三个垂直场景。
 
-每个 Executor 自主调用得理 API 检索相关法规和案例，确保审查结论有据可依。
+### 法律咨询：检索、回答、引用核验
 
-### 💬 自然语言输入（NLU）
+![法律咨询](assets/readme/03-legal-chat.png)
 
-支持表单和自然语言双模式输入：
+咨询流程不是简单的单轮问答：
 
-- **智能提取**：用户用自然语言描述需求，系统自动提取模板所需字段
-- **智能追问**：识别缺失关键字段，生成针对性追问问题
-- **适用场景**：合同起草、法律文书生成
+1. 判断问题是否需要法律检索；
+2. 必要时先进行法条/案例预检索；
+3. Agent 按需调用法规检索、法条详情、案例检索等工具；
+4. 服务端收集证据并做引用核验；
+5. 根据证据质量给出风险提示或拒答；
+6. 通过 SSE 流式返回答案、引用列表和执行状态。
 
-### 🔍 得理 API 深度集成
+演示中的实际回答摘录：
 
-| 能力 | 说明 |
-|------|------|
-| **法规检索** | search_law — 关键词搜索法律法规 |
-| **法规全文** | get_law_detail — 按 lawId 获取法规原文 |
-| **案例检索** | search_case — 关键词搜索相似案例 |
-| **联合检索** | 本地知识库 + 得理 API 联合检索，本地不足时自动补充 |
-| **法规引用查找** | 从文本提取《xxx法》引用，自动获取法规全文 |
-| **智能缓存** | 1 小时 TTL 内存缓存 + Deli 结果缓存到本地知识库 |
-| **调用统计** | 完整统计（次数/成功率/延迟/错误），支持 API 查询 |
+> 根据《中华人民共和国劳动合同法》第八十二条，用人单位自用工之日起超过一个月不满一年未与劳动者订立书面劳动合同的，应当向劳动者每月支付二倍的工资……
+>
+> **参考法条**
+> - 《中华人民共和国劳动合同法》第八十二条（已核验，来源：local）
+> - 《中华人民共和国劳动合同法》第十一条（已核验，来源：local）
+> - 《中华人民共和国劳动合同法》第十八条（已核验，来源：local）
+> - 《中华人民共和国劳动合同法》第八十七条（已核验，来源：local）
+> - 《中华人民共和国劳动合同法》第三十一条（已核验，来源：local）
 
-### 📊 评估体系
+### 合同审查、合同起草与案件管理
 
-- 20 条法律查询评估数据集
-- 自动化评估脚本（recall / 响应时间 / 错误率）
-- 评估报告自动生成
+| 合同审查 | 合同起草 | 案件管理 |
+| --- | --- | --- |
+| ![合同审查](assets/readme/04-contract-review.png) | ![合同起草](assets/readme/05-contract-draft.png) | ![案件管理](assets/readme/06-cases.png) |
+
+- **合同审查**：支持上传 Word/PDF 文件或粘贴合同文本，提供单 Agent 审查和多 Agent 协作审查。
+- **合同起草**：提供 45 个合同模板、6 个合同分类，支持模板检索、要素填写和 AI 生成合同文本。
+- **案件管理**：创建案件档案、维护案件状态，并可按案件内容搜索相似案例。
 
 ---
 
-## 🏗️ 技术架构
+## 项目简介
 
-```
-┌──────────────────────────────────────────────────────────┐
-│                      Frontend (Vue 3)                     │
-│    Vue 3 + TypeScript + Pinia + Tailwind CSS + Vite       │
-│    · 双模式交互（表单/自然语言）                              │
-│    · SSE 流式输出                                          │
-└──────────────────────────┬───────────────────────────────┘
-                           │ HTTP / SSE
-┌──────────────────────────▼───────────────────────────────┐
-│                     Backend (FastAPI)                      │
-│                                                            │
-│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐  │
-│  │  Routers  │  │  Agents  │  │  Skills   │  │  Models  │  │
-│  │ (17 API)  │  │ (100%    │  │ (6 Skills)│  │(Pydantic)│  │
-│  │           │  │  Agent)  │  │           │  │          │  │
-│  └─────┬────┘  └─────┬────┘  └─────┬────┘  └──────────┘  │
-│        │             │             │                        │
-│  ┌─────▼─────────────▼─────────────▼───────────────────┐  │
-│  │                  Agent Harness                        │  │
-│  │  Registry │ Trace │ Fallback │ Permission │ Context  │  │
-│  └─────────────────────┬───────────────────────────────┘  │
-│                        │                                   │
-│  ┌─────────────────────▼───────────────────────────────┐  │
-│  │              LangChain + LangGraph                    │  │
-│  │  (ChatOpenAI / AgentExecutor / Memory / Tools)       │  │
-│  └─────────────────────┬───────────────────────────────┘  │
-│                        │                                   │
-│  ┌─────────────────────▼───────────────────────────────┐  │
-│  │             Memory Architecture                      │  │
-│  │  Working Memory → Session Memory → Long-term Memory  │  │
-│  └─────────────────────────────────────────────────────┘  │
-│                                                           │
-│  ┌─────────────────────────────────────────────────────┐  │
-│  │           External API Integrations                  │  │
-│  │  ┌──────────────┐  ┌──────────────┐  ┌───────────┐ │  │
-│  │  │  得理法律数据库 │  │ 本地知识库     │  │ 8+ LLM   │ │  │
-│  │  │  (法规/案例)   │  │ (ChromaDB)   │  │ Providers │ │  │
-│  │  └──────────────┘  └──────────────┘  └───────────┘ │  │
-│  └─────────────────────────────────────────────────────┘  │
-│  ┌─────────────────────────────────────────────────────┐  │
-│  │              MySQL / Redis / Memory Storage           │  │
-│  └─────────────────────────────────────────────────────┘  │
-└───────────────────────────────────────────────────────────┘
+律枢 AI 是一个面向中国法律场景的 **AI 法律工作台**。项目覆盖：
+
+- 法律咨询与垂直场景咨询
+- 合同审查、合同对比、合同起草
+- 法律文书生成、文书解读、智能校对
+- 案件档案与相似案例检索
+- 本地知识库检索与得理法律数据 API 联合检索
+- 多轮会话记忆与长期用户画像
+- 执行追踪、引用核验和人工确认能力
+
+后端使用 FastAPI，前端使用 Vue 3 + Vite。Agent 侧基于 LangChain，通过统一的 Agent Harness 管理工具注册、权限、执行预算、熔断、重试、人工确认、引用收集和 Trace。
+
+项目当前定位是 **可运行、可演示、可持续开发的工程版本**，适合本地启动和功能验证。
+
+---
+
+## 核心能力
+
+| 能力 | 当前实现 |
+| --- | --- |
+| 法律咨询 | 统一法律 Agent + 劳动纠纷、企业合规、婚姻与财产分割垂直 Skill；SSE 流式输出 |
+| 合同审查 | 单 Agent 审查；Planner → Executor → Reviewer 多 Agent 协作审查 |
+| 合同对比 | 上传两份合同，输出差异、风险说明与历史记录 |
+| 合同起草 | 45 个合同模板；大纲生成、合同生成、字段提取与缺失追问 |
+| 法律文书生成 | 40 个法律文书模板；大纲、正文生成、质量检查 |
+| 文书解读 | 识别文书类型、当事人、关键条款、权利义务、风险、期限与法条术语 |
+| 智能校对 | 语法、拼写、标点、流畅度、措辞问题识别 |
+| 案件管理 | 案件创建、编辑、删除、列表查询、相似案例搜索 |
+| 检索增强 | 本地 Chroma 向量检索；支持 BM25 / RRF 混合检索策略与查询改写 |
+| 外部法律数据 | 得理 MCP 法律检索、法条详情和案例检索；本地结果优先 |
+| 记忆 | 工作记忆、会话记忆、长期记忆；长期事实与情景记忆持久化到 SQLite |
+| 执行治理 | 步数/时间/token 预算、重复调用检测、无进展检测、工具熔断、超时与重试 |
+| 引用处理 | 自动收集工具返回法条，核验本地法条库，并在答案后附加参考法条 |
+| 人机协作 | 高风险工具通过 `HITL_TOOLS` 配置人工确认流程 |
+| 执行追踪 | 记录 Agent 执行步骤，持久化到 SQLite，供管理员回放 |
+| 用户体系 | JWT 登录；默认所有 `/api` 接口除登录/注册外都需要认证 |
+| 用户配置 | 每个用户可独立配置 LLM 厂商、模型和 API Key；Key 加密保存且不回显 |
+
+---
+
+## 系统架构
+
+```mermaid
+flowchart TB
+    subgraph Browser["Vue 3 Frontend"]
+        UI["工作台 / 法律咨询 / 合同 / 文书 / 案件"]
+        SSE["SSE 流式渲染"]
+    end
+
+    subgraph Backend["FastAPI Backend"]
+        AUTH["认证与用户配置"]
+        API["业务路由"]
+        AGENTS["Agent + Skills"]
+        HARNESS["Agent Harness"]
+        TOOLS["工具服务"]
+        MEM["Memory"]
+        KB["本地知识库"]
+        TRACE["Trace / HITL"]
+    end
+
+    subgraph Data["数据与外部服务"]
+        MYSQL[("MySQL / 内存模式")]
+        SQLITE[("SQLite")]
+        CHROMA[("ChromaDB")]
+        DELI["得理法律 API / MCP"]
+        LLM["LLM Providers"]
+    end
+
+    UI --> API
+    API --> AUTH
+    API --> AGENTS
+    API --> TRACE
+    AGENTS --> HARNESS
+    HARNESS --> TOOLS
+    TOOLS --> KB
+    TOOLS --> DELI
+    AGENTS --> MEM
+    AGENTS --> LLM
+    MEM --> SQLITE
+    KB --> CHROMA
+    AUTH --> MYSQL
+    TRACE --> SQLITE
+    UI --> SSE
+    SSE --> API
 ```
 
-### 后端技术栈
+### Agent 执行链
+
+```text
+用户问题
+  → 意图识别（规则优先，可选 LLM 增强）
+  → 必要时预检索（search_law / search_case）
+  → BaseAgent 构建上下文与记忆
+  → AgentExecutor 决定是否调用工具
+  → ToolService 执行权限检查、超时、重试、熔断和结果结构化
+  → 收集法条证据与引用
+  → 引用核验 / 拒答评估
+  → SSE 流式返回答案
+  → 写入会话记忆和 Trace
+```
+
+---
+
+## Agent Harness
+
+`backend/harness/` 是项目的执行治理层，主要模块如下：
+
+| 模块 | 职责 |
+| --- | --- |
+| `registry.py` | 注册工具、包装工具、按 Agent 返回可用工具 |
+| `permission.py` | 每个 Agent 的工具白名单、高风险工具配置 |
+| `tool_service.py` | 统一工具执行入口：参数校验、权限、预算、熔断、HITL、重试、结果压缩与引用记录 |
+| `tool_wrapper.py` | 将执行服务适配为 LangChain 工具 |
+| `tool_errors.py` | 结构化工具错误类型：鉴权、限流、上游错误、参数错误、未配置等 |
+| `tool_access.py` | 通过 ContextVar 传递当前 Agent 身份 |
+| `run_guard.py` | 单次运行的步数、时间、token 预算，以及循环/无进展检测 |
+| `breaker.py` | 按工具维度的熔断器，支持 CLOSED / OPEN / HALF_OPEN 状态 |
+| `hitl.py` | 高风险工具的两阶段人工确认：pending → approved → consumed |
+| `trace.py` / `trace_store.py` | 内存 Trace + SQLite 持久化 |
+| `intent.py` | 规则优先的意图分类，以及可选 LLM 分类和预检索决策 |
+| `citation.py` | 收集工具返回法条、去重、本地核验与 Markdown 渲染 |
+| `abstain.py` | 证据不足、核验率低或相似度低时的风险提示与拒答 |
+| `spans.py` | 多 Agent 协作审查中的 Span 耗时和 token 归因 |
+| `warmup.py` | 启动时后台预热本地检索、MCP 会话与可选外部缓存 |
+
+> 当前执行追踪和得理 API 统计仅管理员可见。管理员邮箱通过 `ADMIN_EMAILS` 配置，管理员账号需要先通过可信流程预置，不能使用管理员保留邮箱自助注册。
+
+---
+
+## 知识库、记忆与引用核验
+
+### 本地知识库
+
+- 使用 ChromaDB 保存法规向量索引；
+- 检索层支持向量、BM25 和 RRF 混合策略；
+- 支持查询改写、法规/案例检索、法条详情获取；
+- 本地结果不足时可调用得理法律 API / MCP 补充；
+- 得理结果可缓存回本地知识库；
+- 向量模型与知识库语料由本地环境配置，**体积较大的模型和向量数据不随 Git 源码仓库分发**。
+
+### Memory
+
+- **工作记忆**：当前请求中的对话上下文、摘要与召回信息；
+- **会话记忆**：按 `session_id` 保存消息与滚动摘要；
+- **长期记忆**：按用户保存事实、情景和用户画像；
+- 记忆存储使用 SQLite 文件；
+- 未登录用户按会话隔离；登录用户按账号隔离，并跨会话共享长期记忆。
+
+### 引用与拒答
+
+- 工具返回的 `items` 会进入引用收集器；
+- 回答结束后对本地法条做存在性核验；
+- 引用数量、核验比例、最高相似度会进入拒答评估；
+- 检索结果不足时，回答前可直接拒答，回答后则追加风险提示。
+
+---
+
+## 技术栈
+
+### 后端
 
 | 技术 | 用途 |
-|------|------|
-| **FastAPI** | 高性能异步 Web 框架 |
-| **LangChain** | LLM 应用开发框架（Agent、Memory、Tool） |
-| **LangGraph** | 多 Agent 协作工作流编排 |
-| **langchain-openai** | OpenAI 协议兼容的 LLM 接入 |
-| **ChromaDB** | 本地向量知识库 |
-| **Pydantic** | 数据验证与序列化 |
-| **aiomysql** | 异步 MySQL 数据库驱动 |
-| **python-jose** | JWT Token 认证 |
-| **httpx + urllib** | 双后备异步 HTTP 客户端 |
-| **uvicorn** | ASGI 服务器 |
+| --- | --- |
+| Python 3.10+ | 后端运行时 |
+| FastAPI 0.111 | REST API、SSE、Swagger |
+| Uvicorn | ASGI 服务 |
+| LangChain 0.2.6 / langchain-openai | LLM 调用、Agent、工具适配 |
+| Pydantic 2 | 请求和响应模型 |
+| aiomysql | 可选 MySQL 用户库 |
+| SQLite | 记忆、Trace、HITL 本地持久化 |
+| ChromaDB | 本地法规向量检索 |
+| httpx / urllib | 外部 API 调用 |
+| cryptography | 用户 LLM API Key 加密存储 |
+| python-jose | JWT |
+| pypdf / python-docx | 文档文本解析 |
 
-### 前端技术栈
+### 前端
 
 | 技术 | 用途 |
-|------|------|
-| **Vue 3** | 渐进式前端框架（Composition API） |
-| **TypeScript** | 类型安全 |
-| **Pinia** | 状态管理 |
-| **Tailwind CSS** | 原子化 CSS 框架 |
-| **Vite** | 构建工具 |
+| --- | --- |
+| Vue 3 + Composition API | 页面与交互 |
+| Vite | 开发与构建 |
+| Pinia | 认证状态 |
+| Tailwind CSS 4 | 样式 |
+| markdown-it + DOMPurify | 聊天区 Markdown 渲染与 HTML 清洗 |
+| SSE / Fetch | 流式咨询输出 |
+| TypeScript | 部分 API 与工具代码的类型约束 |
 
-### 支持的 LLM 厂商
+### LLM 与法律数据
 
-| 厂商 | 默认模型 |
-|------|---------|
-| 阿里云百炼 (DashScope) | qwen-turbo |
-| 腾讯混元 (Hunyuan) | hunyuan-lite |
-| OpenAI | gpt-4o-mini |
-| DeepSeek | deepseek-chat |
-| 智谱 AI (GLM) | glm-4-flash |
-| Moonshot (Kimi) | moonshot-v1-8k |
-| MiniMax | MiniMax-Text-01 |
-| Anthropic (Claude) | claude-sonnet-4-20250514 |
-| Google (Gemini) | gemini-2.0-flash |
+- 支持 DashScope、DeepSeek、OpenAI、智谱、Moonshot、MiniMax、Anthropic、Google、腾讯混元等 OpenAI 兼容或原生厂商配置；
+- 支持本地知识库 + 得理法律数据的联合检索；
+- 支持用户账号级 LLM 配置。
 
 ---
 
-## 📂 项目结构
-
-```
-LexHub/
-├── backend/                              # 后端服务
-│   ├── main.py                           # FastAPI 入口 (v3.0.0)
-│   ├── config.py                         # 全局配置 + httpx monkey-patch
-│   ├── database.py                       # MySQL 数据库（支持内存降级）
-│   ├── requirements.txt                  # Python 依赖
-│   ├── .env.example                      # 环境变量模板
-│   │
-│   ├── agents/                           # Agent 模块
-│   │   ├── base_agent.py                 # ★ 基础 Agent 类（Harness 集成）
-│   │   ├── legal_agent.py                # ★ 统一法律 Agent（Skills 路由）
-│   │   ├── contract_agent.py             # 合同审查 Agent（Agent 模式 + Trace + Fallback）
-│   │   ├── contract_draft_agent.py       # 合同起草 Agent（NLU + Trace）
-│   │   ├── contract_compare_agent.py     # 合同对比 Agent（Agent 模式 + Trace + Fallback）
-│   │   ├── doc_interpret_agent.py        # 法律文书解读 Agent
-│   │   ├── proofread_agent.py            # AI 校对 Agent
-│   │   ├── docgen_agent.py               # 法律文书生成 Agent
-│   │   ├── chat_agent.py                 # 通用法律咨询 Agent
-│   │   ├── labor_agent.py                # 劳动纠纷 Agent
-│   │   ├── marriage_agent.py             # 婚姻财产 Agent
-│   │   ├── compliance_agent.py           # 企业合规 Agent
-│   │   ├── contract_templates.py         # 合同模板库（6 大分类 45+ 模板）
-│   │   └── docgen_templates.py           # 法律文书模板库（7 大分类 30+ 模板）
-│   │
-│   ├── harness/                          # ★ Agent Harness 工程化体系
-│   │   ├── registry.py                   # 工具注册中心（7 个工具）
-│   │   ├── trace.py                      # 执行追踪（observe→think→act）
-│   │   ├── fallback.py                   # 降级策略（Agent→Chain）
-│   │   ├── context.py                    # 上下文压缩
-│   │   └── permission.py                 # 工具权限控制
-│   │
-│   ├── skills/                           # ★ Skills 可复用体系
-│   │   ├── skill_loader.py               # Skill 动态加载器
-│   │   ├── legal_consultation/           # 通用法律咨询 Skill
-│   │   ├── labor_dispute/                # 劳动纠纷维权 Skill
-│   │   ├── corporate_compliance/         # 企业合规检查 Skill
-│   │   ├── marriage_property/            # 婚姻与财产分割 Skill
-│   │   ├── contract_review/              # 合同审查 Skill
-│   │   └── contract_draft/               # 合同起草 Skill
-│   │
-│   ├── memory/                           # ★ 三层记忆架构
-│   │   ├── working_memory.py             # 工作记忆（自动压缩）
-│   │   ├── memory_agent.py               # 统一记忆管理 Agent
-│   │   └── long_term_memory.py           # 长期记忆（用户画像/审查历史）
-│   │
-│   ├── workflows/                        # ★ 多 Agent 协作工作流
-│   │   └── contract_review.py            # 合同协作审查（Planner→Executor×3→Reviewer）
-│   │
-│   ├── tools/                            # 工具模块
-│   │   ├── deli_tools.py                 # 得理 API 工具（法规/案例检索 + 缓存 + 统计）
-│   │   ├── deli_stats.py                 # ★ 调用统计与缓存管理
-│   │   ├── nlu_tools.py                  # ★ NLU 自然语言提取工具
-│   │   ├── knowledge_tool.py             # ★ 本地知识库 + Deli 联合检索
-│   │   ├── law_lookup_tool.py            # ★ 法规引用自动查找工具
-│   │   ├── law_parser.py                 # 法律文本解析工具
-│   │   └── ocr_extractor.py              # 文件解析与 OCR 工具
-│   │
-│   ├── routers/                          # API 路由（17 个模块）
-│   │   ├── auth.py                       # 认证（登录/注册/修改密码）
-│   │   ├── chat.py                       # 多轮法律咨询
-│   │   ├── contract.py                   # 合同审查 + ★ 协作审查
-│   │   ├── contract_draft.py             # 合同智能起草
-│   │   ├── contract_compare.py           # 合同对比
-│   │   ├── docgen.py                     # 法律文书生成 V1
-│   │   ├── docgen_v2.py                  # 法律文书生成 V2（模板化）
-│   │   ├── doc_interpret.py              # 法律文书解读
-│   │   ├── proofread.py                  # AI 智能校对
-│   │   ├── labor.py                      # 劳动纠纷维权
-│   │   ├── compliance.py                 # 企业合规检查
-│   │   ├── marriage.py                   # 婚姻与财产分割
-│   │   ├── cases.py                      # 案件档案 + ★ 相似案例搜索
-│   │   ├── account.py                    # 账户与 LLM 配置
-│   │   ├── agent.py                      # ★ 统一 Agent 路由
-│   │   ├── nlu.py                        # ★ NLU 自然语言路由
-│   │   └── trace_route.py                # ★ 执行追踪 + Deli 统计路由
-│   │
-│   ├── knowledge/                        # 本地知识库
-│   │   ├── build_index.py                # 知识库构建脚本
-│   │   └── data/                         # 法规数据
-│   │
-│   ├── evals/                            # ★ 评估体系
-│   │   ├── run_eval.py                   # 自动化评估脚本
-│   │   └── datasets/                     # 评估数据集
-│   │
-│   ├── migrations/                       # 数据库迁移
-│   │   └── add_memory_tables.py          # 记忆表迁移
-│   │
-│   ├── utils/                            # 公共工具
-│   │   ├── law_utils.py                  # 法律工具函数
-│   │   └── urllib_transport.py           # ★ httpx→urllib 传输层
-│   │
-│   └── models/                           # 数据模型
-│       ├── request_models.py             # 请求体定义
-│       └── response_models.py            # 响应体定义
-│
-├── vue-project/                          # 前端应用
-│   ├── src/
-│   │   ├── App.vue                       # 主应用组件（双模式交互）
-│   │   ├── main.ts                       # 入口文件
-│   │   ├── router/                       # 路由配置
-│   │   ├── services/api.ts               # API 服务层
-│   │   └── stores/auth.ts                # 认证状态管理
-│   ├── package.json
-│   ├── vite.config.ts
-│   └── tailwind.config.js
-│
-├── README.md                             # 项目说明（中文）
-├── README_EN.md                          # 项目说明（英文）
-└── .gitignore
-```
-
----
-
-## 🚀 安装指南
+## 快速开始
 
 ### 环境要求
 
 - Python 3.10+
 - Node.js 20.19+ 或 22.12+
-- MySQL 8.0+（可选，支持内存模式运行）
+- npm
+- 可选 MySQL 8.0+；不配置时使用进程内存模式
+- 可选本地向量模型与法律语料，用于本地 RAG 演示
+- 一份可用的 LLM API Key
 
-### 后端安装
+### 1. 获取代码
+
+当前私有仓库：
 
 ```bash
-# 1. 进入后端目录
-cd backend
-
-# 2. 创建虚拟环境
-python -m venv venv
-
-# Windows 激活
-venv\Scripts\activate
-# Linux/macOS 激活
-source venv/bin/activate
-
-# 3. 安装依赖
-pip install -r requirements.txt
-
-# 4. 配置环境变量
-cp .env.example .env
-# 编辑 .env 文件，填入你的 API Key 和数据库配置
-
-# 5. 构建本地知识库（可选）
-python knowledge/build_index.py
-
-# 6. 运行数据库迁移（可选，MySQL 模式下）
-python migrations/add_memory_tables.py
+git clone https://github.com/hjp0625/LexHub.git
+cd LexHub
 ```
 
-### 前端安装
+### 2. 安装后端依赖
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+```
+
+macOS / Linux：
 
 ```bash
-# 1. 进入前端目录
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r backend/requirements.txt
+```
+
+### 3. 配置环境变量
+
+```powershell
+Copy-Item backend\.env.example backend\.env
+```
+
+至少配置：
+
+- `LLM_PROVIDER`、`LLM_MODEL_NAME`
+- 对应厂商的 API Key
+- `SECRET_KEY`
+- `API_KEY_ENCRYPTION_KEY`
+
+如果需要外部法规和案例检索，再配置：
+
+- `DELI_API_KEY`，或 `DELI_APPID` + `DELI_SECRET`
+
+如果需要登录和执行追踪页面，建议同时配置 MySQL 和 `ADMIN_EMAILS`。
+
+### 4. 启动后端
+
+```powershell
+cd backend
+..\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+启动后可访问：
+
+- API 根路径：`http://127.0.0.1:8000/`
+- 健康检查：`http://127.0.0.1:8000/health`
+- Swagger：`http://127.0.0.1:8000/docs`
+
+### 5. 启动前端
+
+打开第二个终端：
+
+```powershell
 cd vue-project
-
-# 2. 安装依赖
 npm install
-
-# 3. 启动开发服务器
 npm run dev
 ```
 
+打开：
+
+```text
+http://127.0.0.1:5173
+```
+
+### 6. 注册与使用
+
+1. 在登录页点击“立即注册”，填写姓名、邮箱和密码；
+2. 密码至少 8 位；
+3. 注册后登录；
+4. 如果平台已经配置了默认 LLM Key，可以直接开始咨询；
+5. 也可以在“账户设置”中配置个人 LLM 厂商、模型和 API Key。
+
+> 当前没有默认演示账号。首次运行需要自行注册。未配置 MySQL 时，账号保存在进程内存中，重启后端后需要重新注册。
+
 ---
 
-## ⚙️ 配置方法
+## 配置说明
 
-编辑 `backend/.env` 文件进行配置：
+`backend/.env` 是根据环境变化的本地配置，不会提交到 Git。常用配置：
 
 ```env
-# === 运行环境 ===
-# 本地开发使用 development；生产环境设为 production 后启动会强校验密钥与 CORS
 APP_ENV=development
 
-# === LLM 配置 ===
-# 选择 LLM 厂商：dashscope / tencent_hunyuan / openai / deepseek / zhipu / moonshot / minimax / anthropic / google
-LLM_PROVIDER=dashscope
-LLM_MODEL_NAME=qwen-turbo
-
-# 对应厂商的 API Key（按需填写）
-DASHSCOPE_API_KEY=your-dashscope-api-key-here
-TENCENT_HUNYUAN_API_KEY=
-OPENAI_API_KEY=
+LLM_PROVIDER=deepseek
+LLM_MODEL_NAME=deepseek-chat
 DEEPSEEK_API_KEY=
-ZHIPU_API_KEY=
-MOONSHOT_API_KEY=
-MINIMAX_API_KEY=
-ANTHROPIC_API_KEY=
-GOOGLE_API_KEY=
 
-# === 得理法律数据库 API ===
-# 注册地址：https://open.delilegal.com/personal/keys
-# 请通过部署平台的 Secret 注入，不要把真实凭据提交进仓库
-DELI_APPID=
-DELI_SECRET=
-DELI_API_KEY=
-
-# === JWT / 数据加密 ===
-# 生产环境 SECRET_KEY 至少 32 字符随机值；API_KEY_ENCRYPTION_KEY 必须独立
 SECRET_KEY=
 API_KEY_ENCRYPTION_KEY=
 ACCESS_TOKEN_EXPIRE_MINUTES=1440
 
-# === 访问控制 ===
-# 执行追踪、平台 API 统计等管理接口只允许这些邮箱访问（逗号分隔）
+DELI_API_KEY=
+DELI_APPID=
+DELI_SECRET=
+
 ADMIN_EMAILS=
-# 允许跨域的前端地址，生产环境禁止配置为 *
 BACKEND_CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 
-# === 服务配置 ===
 BACKEND_PORT=8000
 
-# === 数据库配置（可选，不配置则使用内存模式） ===
 DB_HOST=localhost
 DB_PORT=3306
 DB_USER=root
@@ -482,121 +426,204 @@ DB_PASSWORD=
 DB_NAME=lax_user_db
 ```
 
-> **安全说明**：
-> - 除登录和注册外，所有 `/api` 请求都必须带 `Authorization: Bearer <token>`。
-> - 用户填写的 LLM API Key 会加密存储且不会回显；加解密依赖 `API_KEY_ENCRYPTION_KEY`，上线后不要随意更换。
-> - 原有的“凭邮箱直接修改密码”接口已移除。修改密码使用 `POST /api/auth/change-password`，必须验证当前密码；忘记密码需在接入邮件/短信一次性令牌后重新开放。修改密码或退出登录会使该账号此前签发的全部令牌失效。
-> - `ADMIN_EMAILS` 中的邮箱是管理员保留身份，禁止通过注册接口自助注册；当前未接入邮箱验证，管理员账号必须先通过可信运维流程预置，再配置到 `ADMIN_EMAILS`。
-> - 如果凭据曾出现在 `.env.example` 或提交历史中，必须在供应商控制台轮换，删除文件内容不能使历史中的密钥失效。
-> - 也可以在应用内通过「账户设置」页面配置自己账号的 LLM 厂商、模型和 API Key。
+### 生产环境启动校验
+
+当 `APP_ENV=production` 时，服务启动会强制检查：
+
+- `SECRET_KEY` 必须是至少 32 字符的随机值；
+- `API_KEY_ENCRYPTION_KEY` 必须存在；
+- `BACKEND_CORS_ORIGINS` 必须显式配置且不能是 `*`。
+
+### 用户 API Key 与加密密钥
+
+- 用户在“账户设置”中填写的 API Key 使用 Fernet 加密后保存；
+- 接口只返回脱敏后的 Key，不返回明文；
+- `API_KEY_ENCRYPTION_KEY` 一旦用于加密数据，后续不要随意更换，否则已有 Key 将无法解密；
+- 修改密码或退出登录会使该账号之前签发的全部令牌失效。
 
 ---
 
-## 📖 使用说明
+## 演示流程
 
-### 启动服务
+### 演示一：法律咨询
 
-```bash
-# 启动后端
-cd backend
-uvicorn main:app --reload --port 8000
+1. 登录后点击左侧“法律咨询”；
+2. 输入问题，例如：
+   > 请用 Markdown 输出一份劳动合同法律分析：包含标题、法律依据、风险提示，并用三列表格对比未签合同、拖欠工资和违法解除的法律后果。
+3. 页面会以流式方式显示回答；
+4. 回答末尾显示检索到的参考法条和本地核验状态；
+5. 本轮对话会写入会话记忆，并在管理员视图中生成执行 Trace。
 
-# 启动前端
-cd vue-project
-npm run dev
+### 演示二：合同审查
+
+1. 点击“合同审查”；
+2. 上传 Word/PDF，或直接粘贴合同文本；
+3. 提交审查；
+4. 查看风险条款、缺失条款、修改建议和综合评分；
+5. 也可以切换到“多 Agent 协作审查”，查看审查维度的并行执行和降级信息。
+
+### 演示三：合同起草
+
+1. 点击“合同起草”；
+2. 在 45 个模板中搜索或按分类筛选；
+3. 选择模板，填写合同要素；
+4. 生成大纲，再生成合同文本；
+5. 也可以保存自己的用户模板。
+
+### 演示四：法律文书
+
+1. 选择“文书生成”或“文书解读”；
+2. 选择文书模板或上传已有文书；
+3. 生成大纲、正文、解读结果或质量检查结果。
+
+### 演示五：案件管理
+
+1. 点击“案件管理”；
+2. 新建案件，填写案件类型、当事人和案情描述；
+3. 在案件列表中查看状态；
+4. 点击“搜索相似案例”进行案例检索。
+
+---
+
+## API 概览
+
+后端目前提供 **70+ 个 `/api` 路由**。除登录和注册外，所有 `/api` 请求都需要：
+
+```http
+Authorization: Bearer <access_token>
 ```
 
-启动后访问：
-- 前端应用：`http://localhost:5173`
-- API 服务：`http://localhost:8000`
-- Swagger 文档：`http://localhost:8000/docs`
-- 健康检查：`http://localhost:8000/health`
+主要接口分组：
 
-### 功能使用
+| 前缀 | 功能 |
+| --- | --- |
+| `/api/auth` | 注册、登录、当前用户、修改密码、退出 |
+| `/api/chat` | 统一法律咨询 SSE 接口 |
+| `/api/agent` | 统一法律 Agent、垂直场景 Agent、HITL 确认 |
+| `/api/contract` | 合同审查、协作审查、审查统计 |
+| `/api/contract-draft` | 合同模板、大纲、生成、用户模板 |
+| `/api/contract-compare` | 合同对比、历史记录 |
+| `/api/docgen-v2` | 文书模板、大纲、生成、质量检查 |
+| `/api/doc-interpret` | 文书解读、历史记录 |
+| `/api/proofread` | 文档校对、文本校对、历史记录 |
+| `/api/cases` | 案件 CRUD、相似案例搜索 |
+| `/api/memory` | 记忆查看、删除和清空 |
+| `/api/account` | LLM 厂商、账户配置、Key 校验 |
+| `/api/nlu` | 字段提取、缺失字段追问 |
+| `/api/trace` | 执行追踪、得理统计和缓存管理（管理员） |
 
-#### 💬 法律咨询
-选择任意咨询入口（通用咨询 / 劳动纠纷 / 企业合规 / 婚姻财产），以自然语言描述法律问题，Agent 将自主调用法规检索、案例检索工具，提供有据可查的法律建议。
+### 请求示例
 
-#### 📝 合同审查
-上传合同文件（PDF/DOCX/TXT/图片），系统支持两种审查模式：
-- **单 Agent 审查**：快速获取风险条款和修改建议
-- **协作审查**：多 Agent 并行审查完整性、合规性、风险，汇总生成综合报告
+登录：
 
-#### 📋 合同起草
-选择合同模板后，支持两种输入模式：
-- **表单模式**：逐项填写合同要素
-- **自然语言模式**：用一句话描述需求，系统自动提取字段并智能追问缺失项
+```bash
+curl -X POST http://127.0.0.1:8000/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d "{\"email\":\"you@example.com\",\"password\":\"your-password\"}"
+```
 
-#### 📄 法律文书生成
-选择文书模板（民事起诉状、答辩状、仲裁申请书等），填写要素后 AI 自动扩写生成专业法律文书。
+登录成功后，将返回的 `access_token` 放入后续请求：
 
-### API 接口概览
-
-| 方法 | 路径 | 描述 |
-|------|------|------|
-| POST | `/api/auth/login` | 用户登录 |
-| POST | `/api/auth/register` | 用户注册 |
-| POST | `/api/chat/send` | 多轮法律咨询（SSE 流式） |
-| POST | `/api/contract/review` | 合同审查 |
-| POST | `/api/contract/collaborative-review` | ★ 多 Agent 协作审查 |
-| POST | `/api/contract-draft/outline` | 生成合同大纲 |
-| POST | `/api/contract-draft/generate` | 生成合同文本 |
-| POST | `/api/contract-compare/compare` | 合同对比 |
-| POST | `/api/proofread/check` | 文档校对（文件上传） |
-| POST | `/api/proofread/check-text` | 文档校对（文本输入） |
-| POST | `/api/doc-interpret/interpret` | 法律文书解读 |
-| POST | `/api/docgen-v2/outline` | 法律文书生成（大纲） |
-| POST | `/api/docgen-v2/generate` | 法律文书生成（生成） |
-| POST | `/api/nlu/extract` | ★ NLU 自然语言字段提取 |
-| POST | `/api/nlu/clarify` | ★ NLU 缺失字段追问 |
-| POST | `/api/agent/labor/chat` | 劳动纠纷 Agent（SSE） |
-| POST | `/api/agent/compliance/chat` | 企业合规 Agent（SSE） |
-| POST | `/api/agent/marriage/chat` | 婚姻财产 Agent（SSE） |
-| POST | `/api/agent/legal/chat` | ★ 统一法律 Agent（SSE） |
-| GET | `/api/trace/recent` | ★ 执行追踪记录 |
-| GET | `/api/trace/deli/stats` | ★ 得理 API 调用统计 |
-| POST | `/api/cases/search-cases` | ★ 案例搜索 |
-| POST | `/api/cases/{id}/search-similar` | ★ 相似案例搜索 |
-| GET | `/api/cases` | 案件列表 |
-| GET | `/api/account/providers` | 获取 LLM 厂商列表 |
+```bash
+curl http://127.0.0.1:8000/api/auth/me \
+  -H "Authorization: Bearer <access_token>"
+```
 
 ---
 
-## 📊 关键数据
+## 项目结构
 
-| 指标 | 数值 |
-|------|------|
-| 真正 Agent 占比 | **100%**（9/9） |
-| 注册工具数 | **7 个**（统一 Registry） |
-| Skills 数量 | **6 个**（可扩展） |
-| 记忆层级 | **3 层**（工作/会话/长期） |
-| 协作审查维度 | **3 维**（完整性/合规性/风险） |
-| 得理 API 缓存命中延迟 | **0ms**（vs 首次 ~5500ms） |
-| 合同模板数 | **45+** |
-| 文书模板数 | **30+** |
-| API 路由数 | **67 个** |
-| 评估数据集 | **20 条** |
+```text
+LexHub/
+├── backend/
+│   ├── agents/                # 通用 Agent、合同/文书/校对 Agent、模板
+│   ├── harness/               # Agent Harness：工具、预算、熔断、HITL、Trace、引用
+│   ├── knowledge/             # 本地知识库、检索、索引构建、知识库评估脚本
+│   ├── memory/                # 工作/会话/长期记忆与 SQLite 存储
+│   ├── migrations/            # 数据库迁移脚本
+│   ├── models/                # Pydantic 请求和响应模型
+│   ├── routers/               # FastAPI 路由
+│   ├── skills/                # 领域 Skill 提示词
+│   ├── tests/                 # 可直接运行的回归测试脚本
+│   ├── tools/                 # 法规、案例、知识库、NLU、OCR 等工具
+│   ├── workflows/             # 多 Agent 协作审查流程
+│   ├── utils/                 # 公共工具
+│   ├── main.py                # FastAPI 入口
+│   ├── config.py              # 配置与 LLM 工厂
+│   ├── database.py            # MySQL 连接与表初始化
+│   ├── security.py            # JWT 签发与校验
+│   ├── llm_context.py         # 认证边界与请求级 LLM 配置上下文
+│   └── user_llm_config.py     # 用户 API Key 加密存储
+├── vue-project/
+│   ├── src/                   # Vue 前端源码
+│   ├── index.html
+│   ├── package.json
+│   └── vite.config.ts
+├── assets/readme/             # 本 README 使用的演示截图
+└── README-LexHub.md           # 当前文档
+```
 
 ---
 
-## 🤝 贡献指南
+## 安全设计
 
-1. Fork 本仓库
-2. 创建功能分支：`git checkout -b feature/your-feature`
-3. 提交更改：`git commit -m 'Add some feature'`
-4. 推送分支：`git push origin feature/your-feature`
-5. 提交 Pull Request
-
-### 开发规范
-
-- 后端遵循 PEP 8 代码风格
-- 前端使用 ESLint + Prettier 格式化
-- 提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/) 规范
-- 新增 API 需同步更新 Pydantic 模型和 Swagger 文档
-- 新增领域只需在 `skills/` 目录下添加 SKILL.md + prompt.md
+- 除登录、注册外，所有 `/api` 接口默认要求 Bearer Token；
+- JWT 校验会同时检查用户是否有效和会话版本；
+- 修改密码和退出登录会递增会话版本，使旧令牌失效；
+- 原来的无验证邮箱密码重置接口已移除，只保留需要当前密码的修改密码接口；
+- 案件、校对历史、文书解读历史、合同对比历史和用户模板按用户隔离；
+- 执行追踪和平台 API 统计仅管理员可访问；
+- 用户 LLM API Key 加密存储，不在接口中回显；
+- CORS 允许来源通过环境变量配置；
+- 外部 HTTP 请求恢复 TLS 证书校验。
 
 ---
 
-## 📄 许可证
+## 测试
 
-本项目基于 [MIT License](LICENSE) 开源。
+仓库中提供了一组可直接用 Python 运行的测试脚本，不依赖 pytest：
+
+```powershell
+cd backend
+..\.venv\Scripts\python.exe tests\test_security_p0.py
+..\.venv\Scripts\python.exe tests\test_p2_breaker_hitl.py
+..\.venv\Scripts\python.exe tests\test_memory.py
+```
+
+其他可运行的测试脚本位于 `backend/tests/`，覆盖：
+
+- Agent 工具权限与调用观测
+- 超时、重试、结构化工具结果
+- 熔断与 HITL
+- 意图识别
+- 引用核验与拒答
+- 本地检索与 Rerank
+- Span/token 归因
+- 记忆系统
+- 启动预热
+
+前端目前可通过以下命令验证运行包：
+
+```powershell
+cd vue-project
+npm run build-only
+```
+
+---
+
+## 当前边界
+
+- 当前没有公开的在线演示地址，演示方式为本地启动前端和后端。
+- 没有邮箱验证、MFA；忘记密码目前需要接入邮件/短信一次性令牌后再开放。
+- 没有配置 MySQL 时，用户账号使用内存模式，重启后端会丢失；案件、历史记录和用户自建模板目前也主要保存在进程内存中。
+- 执行追踪和 API 统计默认只对管理员开放，需要先配置 `ADMIN_EMAILS` 并预置管理员账号。
+- 本地大型向量模型、Chroma 索引和法律语料不随 Git 仓库分发，需要根据 `backend/knowledge/` 下的导入和建库脚本自行准备。
+- 当前前端主要用于本地开发与演示，完整生产构建、监控告警、限流配额和自动化发布流水线仍需继续完善。
+- 法律回答属于辅助性信息，不能替代律师基于完整材料出具的正式法律意见。
+
+---
+
+<p align="center">
+  <sub>律枢 AI · LexHub AI</sub><br>
+  <sub>让每一个法律判断，都有据可循。</sub>
+</p>

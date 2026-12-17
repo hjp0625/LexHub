@@ -1,8 +1,12 @@
 <div align="center">
 
-# ⚖️ LexAI / 小理智法 AI
+# ⚖️ LexHub AI / 律枢 AI
+
+**English Brand: LexHub AI · Chinese Brand: 律枢 AI · Assistant: 小律 (Xiaolü)**
 
 **Next-Generation Agent-Driven Legal Consultation Platform — Multi-Agent Collaboration · Autonomous Decision-Making · Intelligent Memory**
+
+> Every legal judgment, grounded in verifiable evidence.
 
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.111.0-009688.svg)](https://fastapi.tiangolo.com/)
@@ -36,11 +40,11 @@ This project is submitted to **AI Agents Hackathon 2026** (organized by HackIndi
 
 ## 📖 Project Overview
 
-LexAI is an **agent-driven** legal consultation platform that breaks through the traditional LLM "single Q&A" paradigm, implementing a complete intelligent agent engineering system with multi-agent autonomous decision-making, collaborative reasoning, and persistent memory. The system deeply integrates the Deli Legal Database API for law and case retrieval, combined with a local knowledge base for hybrid search and intelligent caching.
+LexHub AI is an **agent-driven** legal consultation platform that breaks through the traditional LLM "single Q&A" paradigm, implementing a complete intelligent agent engineering system with multi-agent autonomous decision-making, collaborative reasoning, and persistent memory. The system deeply integrates the Deli Legal Database API for law and case retrieval, combined with a local knowledge base for hybrid search and intelligent caching.
 
 ### Core Differences from Traditional Legal AI
 
-| Dimension | Traditional Legal AI | LexAI |
+| Dimension | Traditional Legal AI | LexHub AI |
 |-----------|---------------------|-------|
 | Architecture | Single LLM call / Fixed Chain | **100% Autonomous Agents** |
 | Review Mode | Single LLM output | **Multi-Agent Collaboration** (Planner→Executor×N→Reviewer) |
@@ -260,7 +264,7 @@ Supports both form and natural language input modes:
 ## 📂 Project Structure
 
 ```
-LexAI/
+LexHub/
 ├── backend/                              # Backend service
 │   ├── main.py                           # FastAPI entry point (v3.0.0)
 │   ├── config.py                         # Global config + httpx monkey-patch
@@ -318,7 +322,7 @@ LexAI/
 │   │   └── ocr_extractor.py              # File parsing & OCR tool
 │   │
 │   ├── routers/                          # API routes (17 modules)
-│   │   ├── auth.py                       # Authentication (login/register/reset)
+│   │   ├── auth.py                       # Authentication (login/register/change password)
 │   │   ├── chat.py                       # Multi-turn legal consultation
 │   │   ├── contract.py                   # Contract review + ★ Collaborative review
 │   │   ├── contract_draft.py             # Smart contract drafting

@@ -75,4 +75,19 @@ secrets.json
 *.tmp
 *.temp
 *.bak
+*.bak-*
 *.swp
+
+# Local runtime data / checkpoints (not source)
+backend/data/
+backend/checkpoints/
+backend/knowledge/chroma_db/
+backend/knowledge/evals/
+backend/knowledge/data/evals/
+backend/knowledge/data/bge-small-lora-stard/
+backend/knowledge/data/*.jsonl
+backend/knowledge/data/*.pkl
+
+# Generated evaluation reports (scripts and datasets stay tracked)
+backend/tests/agent_eval_report*.json
+backend/tests/judge_report*.json

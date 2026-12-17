@@ -1,53 +1,37 @@
 import asyncio
 from langchain_core.tools import tool
 from harness.registry import registry
+from harness.tool_errors import NotConfiguredError, UpstreamError
 from tools.law_parser import parse_law_references, extract_article_numbers
 
 
 @tool
-async def lookup_law_references(text: str) -> str:
-    """从文本中提取法律引用并查找法规全文。当需要验证合同或文书中引用的法规是否准确、获取法规原文时使用此工具。输入参数为包含法律引用的文本。"""
-    try:
-        law_refs = parse_law_references(text)
-        if not law_refs:
-            return "未在文本中发现法律引用（如《xxx法》格式）。"
+async def lookup_law_references(text: str) -> dict:
+    """从**用户提供的文本**中提取法律引用并查找原文。
+    仅用于：用户贴了一段文本，要求"看看引用了哪些法律/核对引用/提取法条"。
+    不要用于：回答某条法律讲什么（用 search_law）、检索案例（用 search_case）。
+    """
+    from harness import tool_service
 
-        from tools.deli_tools import search_law, get_law_detail
-        import re
+    refs = parse_law_references(text)
+    if not refs:
+        return {"items": [], "source": "local", "data": {"refs": []}}
 
-        results = []
-        for ref in law_refs[:5]:  # 最多查5个法规
-            try:
-                search_result = await search_law.ainvoke({"keyword": ref})
-                if "不可用" in search_result or "未找到" in search_result:
-                    results.append(f"《{ref}》：未找到相关法规")
-                    continue
-
-                # 提取第一个 lawId
-                law_id_match = re.search(r'lawId:\s*(\S+)', search_result)
-                if law_id_match:
-                    law_id = law_id_match.group(1)
-                    detail = await get_law_detail.ainvoke({"law_id": law_id})
-                    if "不可用" not in detail:
-                        results.append(f"《{ref}》：\n{detail[:800]}")
-                    else:
-                        results.append(f"《{ref}》：详情获取失败")
-                else:
-                    results.append(f"《{ref}》：搜索结果中无lawId")
-            except Exception as e:
-                results.append(f"《{ref}》：查询失败 - {str(e)[:50]}")
-
-        # 同时提取条款号
-        articles = extract_article_numbers(text)
-        article_info = ""
-        if articles:
-            article_info = f"\n\n文本中引用的条款：{', '.join(articles)}"
-
-        return "\n\n".join(results) + article_info
-
-    except Exception as e:
-        return f"法规引用查找失败: {str(e)}"
+    items = []
+    for ref in refs[:5]:
+        out = await tool_service.invoke("search_law", {"keyword": ref},
+                                        purpose="lookup", max_attempts=1)
+        if out.status == "ok" and out.items:
+            first = out.items[0]
+            items.append({
+                "law": ref,
+                "article_no": first.get("article_no", ""),
+                "text": (first.get("text") or "")[:600],
+                "score": 0.0,
+                "law_id": str(first.get("law_id") or ""),
+                "source": first.get("source", "local"),
+            })
+    return {"items": items, "source": "local", "data": {"refs": refs}}
 
 
-# Register with registry
 registry.register(lookup_law_references, allowed_agents=["*"])

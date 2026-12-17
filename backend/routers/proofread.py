@@ -1,6 +1,6 @@
 import uuid
 import time
-from fastapi import APIRouter, UploadFile, File, HTTPException, Body
+from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 
 from agents.proofread_agent import proofread_text
 from models.response_models import (
@@ -12,6 +12,7 @@ from models.response_models import (
 )
 from tools.ocr_extractor import validate_file, extract_text_from_file
 from tools.law_parser import clean_contract_text
+from routers.deps import require_user_id
 
 router = APIRouter(prefix="/api/proofread", tags=["AI智能校对"])
 
@@ -23,7 +24,7 @@ _proofread_history_db: dict[str, dict] = []
     response_model=ProofreadResponse,
     responses={400: {"model": ErrorResponse}},
 )
-async def proofread_document(file: UploadFile = File(...)):
+async def proofread_document(file: UploadFile = File(...), user_id: str = Depends(require_user_id)):
     content = await file.read()
     filename = file.filename or "unknown"
 
@@ -60,6 +61,7 @@ async def proofread_document(file: UploadFile = File(...)):
         "errors": result.get("errors", []),
         "summary": result.get("summary", {}),
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "user_id": user_id,
     })
 
     return ProofreadResponse(**result)
@@ -70,7 +72,10 @@ async def proofread_document(file: UploadFile = File(...)):
     response_model=ProofreadResponse,
     responses={400: {"model": ErrorResponse}},
 )
-async def proofread_text_direct(text: str = Body(..., embed=True)):
+async def proofread_text_direct(
+    text: str = Body(..., embed=True),
+    user_id: str = Depends(require_user_id),
+):
     if not text or len(text.strip()) < 10:
         raise HTTPException(
             status_code=400,
@@ -93,15 +98,18 @@ async def proofread_text_direct(text: str = Body(..., embed=True)):
         "errors": result.get("errors", []),
         "summary": result.get("summary", {}),
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "user_id": user_id,
     })
 
     return ProofreadResponse(**result)
 
 
 @router.get("/history", response_model=ProofreadHistoryListResponse)
-async def get_proofread_history():
+async def get_proofread_history(user_id: str = Depends(require_user_id)):
     records = []
     for record in _proofread_history_db:
+        if record.get("user_id") != user_id:
+            continue
         summary = record.get("summary", {})
         records.append(
             ProofreadHistoryItem(
@@ -122,10 +130,10 @@ async def get_proofread_history():
     response_model=ProofreadHistoryDetailResponse,
     responses={404: {"model": ErrorResponse}},
 )
-async def get_proofread_detail(record_id: str):
+async def get_proofread_detail(record_id: str, user_id: str = Depends(require_user_id)):
     record = None
     for r in _proofread_history_db:
-        if r["id"] == record_id:
+        if r["id"] == record_id and r.get("user_id") == user_id:
             record = r
             break
 
@@ -142,9 +150,9 @@ async def get_proofread_detail(record_id: str):
     "/history/{record_id}",
     responses={404: {"model": ErrorResponse}},
 )
-async def delete_proofread_record(record_id: str):
+async def delete_proofread_record(record_id: str, user_id: str = Depends(require_user_id)):
     for i, r in enumerate(_proofread_history_db):
-        if r["id"] == record_id:
+        if r["id"] == record_id and r.get("user_id") == user_id:
             _proofread_history_db.pop(i)
             return {"message": "删除成功"}
 

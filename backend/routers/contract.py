@@ -2,12 +2,18 @@ from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from typing import Optional
 
 from agents.contract_agent import review_contract
-from workflows.contract_review import collaborative_review
+from workflows.contract_review import collaborative_review, review_stats
 from models.response_models import ContractReviewResponse, ErrorResponse
 from tools.ocr_extractor import validate_file, extract_text_from_file
 from tools.law_parser import clean_contract_text
 
 router = APIRouter(prefix="/api/contract", tags=["合同审查"])
+
+
+@router.get("/review-stats")
+async def review_stats_endpoint():
+    """协作审查的降级指标（运行数/降级数/空证据/失败维度）。"""
+    return review_stats()
 
 
 @router.post("/review", response_model=ContractReviewResponse, responses={400: {"model": ErrorResponse}})

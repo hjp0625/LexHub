@@ -15,6 +15,7 @@ interface UserInfo {
   name: string
   email: string
   plan: string
+  is_admin: boolean
 }
 
 interface LoginResult {
@@ -52,7 +53,6 @@ interface AccountConfigParams {
   provider: string
   llm_api_key: string
   model_name: string
-  email?: string
 }
 
 interface ContractOutlineParams {
@@ -117,15 +117,21 @@ export const api = {
     })
   },
 
-  async resetPassword(email: string, new_password: string): Promise<{ message: string }> {
-    return request('/api/auth/reset-password', {
+  async changePassword(current_password: string, new_password: string): Promise<{ message: string }> {
+    return request('/api/auth/change-password', {
       method: 'POST',
-      body: JSON.stringify({ email, new_password }),
+      body: JSON.stringify({ current_password, new_password }),
     })
   },
 
-  async getCurrentUser(token: string): Promise<UserInfo> {
-    return request<UserInfo>(`/api/auth/me?token=${token}`)
+  async getCurrentUser(): Promise<UserInfo> {
+    return request<UserInfo>('/api/auth/me')
+  },
+
+  async logout(): Promise<{ message: string }> {
+    return request('/api/auth/logout', {
+      method: 'POST',
+    })
   },
 
   async sendChatMessage(params: ChatParams): Promise<Response> {
@@ -320,8 +326,14 @@ export const api = {
     })
   },
 
-  async getAccountConfig(email: string): Promise<{ provider: string; llm_api_key: string; model_name: string }> {
-    return request(`/api/account/config?email=${encodeURIComponent(email)}`)
+  async getAccountConfig(): Promise<{
+    provider: string
+    model_name: string
+    has_api_key: boolean
+    api_key_masked: string
+    has_platform_key: boolean
+  }> {
+    return request('/api/account/config')
   },
 
   async validateApiKey(params: AccountConfigParams): Promise<{ valid: boolean; message: string }> {

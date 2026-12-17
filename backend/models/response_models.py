@@ -6,6 +6,7 @@ class UserInfo(BaseModel):
     name: str
     email: str
     plan: str = "专业版"
+    is_admin: bool = False
 
 
 class LoginResponse(BaseModel):

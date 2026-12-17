@@ -1,33 +1,41 @@
 import os
+from contextvars import ContextVar, Token
+from dataclasses import dataclass
+from typing import Optional
+
 from dotenv import load_dotenv
 
 load_dotenv()
 
-# 全局修复 httpx HTTPS 连接问题：monkey-patch httpx.AsyncClient
-# 使其默认使用 urllib transport，解决本机 httpx 无法建立 HTTPS 连接的问题
-import httpx
-from utils.urllib_transport import AsyncUrllibTransport, UrllibTransport
 
-_original_async_client_init = httpx.AsyncClient.__init__
-_original_client_init = httpx.Client.__init__
+@dataclass(frozen=True)
+class LLMConfig:
+    """单次请求生效的用户级 LLM 配置。
 
+    该对象存放在 ContextVar 中，而不是进程级 settings 上，避免多用户并发时
+    互相串用 API Key、模型或厂商。
+    """
 
-def _patched_async_client_init(self, **kwargs):
-    if "transport" not in kwargs and kwargs.get("verify", True) is not False:
-        kwargs["transport"] = AsyncUrllibTransport()
-        kwargs["verify"] = False
-    _original_async_client_init(self, **kwargs)
+    provider: str
+    api_key: str
+    model_name: str
 
 
-def _patched_client_init(self, **kwargs):
-    if "transport" not in kwargs and kwargs.get("verify", True) is not False:
-        kwargs["transport"] = UrllibTransport()
-        kwargs["verify"] = False
-    _original_client_init(self, **kwargs)
+_current_llm_config: ContextVar[Optional[LLMConfig]] = ContextVar(
+    "current_llm_config", default=None
+)
 
 
-httpx.AsyncClient.__init__ = _patched_async_client_init
-httpx.Client.__init__ = _patched_client_init
+def set_current_llm_config(config: Optional[LLMConfig]) -> Token:
+    return _current_llm_config.set(config)
+
+
+def reset_current_llm_config(token: Token) -> None:
+    _current_llm_config.reset(token)
+
+
+def get_current_llm_config() -> Optional[LLMConfig]:
+    return _current_llm_config.get()
 
 
 LLM_PROVIDERS = {
@@ -128,13 +136,24 @@ class Settings:
 
     LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "dashscope")
     LLM_MODEL_NAME: str = os.getenv("LLM_MODEL_NAME", "qwen-turbo")
-    LLM_BASE_URL: str = os.getenv("LLM_BASE_URL", LLM_PROVIDERS["dashscope"]["base_url"])
+    # 没显式配 LLM_BASE_URL 时，按当前 provider 取默认值（否则切到 deepseek 仍打到 dashscope）
+    LLM_BASE_URL: str = os.getenv("LLM_BASE_URL") or LLM_PROVIDERS.get(
+        os.getenv("LLM_PROVIDER", "dashscope"), LLM_PROVIDERS["dashscope"])["base_url"]
 
+    DELI_API_KEY: str = os.getenv("DELI_API_KEY", "")
     DELI_APPID: str = os.getenv("DELI_APPID", "")
     DELI_SECRET: str = os.getenv("DELI_SECRET", "")
 
+    APP_ENV: str = os.getenv("APP_ENV", "development")
     SECRET_KEY: str = os.getenv("SECRET_KEY", "your-jwt-secret-key-here")
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "1440"))
+    # 与 JWT 签名密钥分离；生产环境必须显式提供，修改后已存 API Key 将无法解密。
+    API_KEY_ENCRYPTION_KEY: str = os.getenv("API_KEY_ENCRYPTION_KEY", "")
+    ADMIN_EMAILS: str = os.getenv("ADMIN_EMAILS", "")
+    CORS_ORIGINS: str = os.getenv(
+        "BACKEND_CORS_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://localhost:3000",
+    )
 
     BACKEND_PORT: int = int(os.getenv("BACKEND_PORT", "8000"))
 
@@ -146,34 +165,61 @@ class Settings:
     DB_PASSWORD: str = os.getenv("DB_PASSWORD", "")
     DB_NAME: str = os.getenv("DB_NAME", "lax_user_db")
 
-    _user_provider: str = ""
-    _user_api_key: str = ""
-    _user_model: str = ""
+    @property
+    def is_production(self) -> bool:
+        return self.APP_ENV.lower() in {"production", "prod"}
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+
+    @property
+    def admin_emails(self) -> set[str]:
+        return {email.strip().lower() for email in self.ADMIN_EMAILS.split(",") if email.strip()}
+
+    def is_admin_email(self, email: str) -> bool:
+        return bool(email) and email.strip().lower() in self.admin_emails
+
+    def validate_runtime(self) -> None:
+        """生产环境启动前的 fail-closed 配置校验。"""
+        if not self.is_production:
+            return
+        if self.SECRET_KEY == "your-jwt-secret-key-here" or len(self.SECRET_KEY) < 32:
+            raise RuntimeError("生产环境必须设置至少 32 字符的随机 SECRET_KEY")
+        if not self.API_KEY_ENCRYPTION_KEY:
+            raise RuntimeError("生产环境必须设置独立的 API_KEY_ENCRYPTION_KEY")
+        if not self.cors_origins or "*" in self.cors_origins:
+            raise RuntimeError("生产环境必须显式配置 BACKEND_CORS_ORIGINS，且不能使用 *")
+
+    def _provider_env_key(self, provider: str) -> str:
+        env_key = LLM_PROVIDERS.get(provider, {}).get("api_key_env", "")
+        return getattr(self, env_key, "") if env_key else ""
+
+    def get_active_provider(self) -> str:
+        config = get_current_llm_config()
+        if config and config.provider:
+            return config.provider
+        return self.LLM_PROVIDER
 
     def get_active_api_key(self) -> str:
-        if self._user_api_key:
-            return self._user_api_key
-        provider = self._user_provider or self.LLM_PROVIDER
-        env_key = LLM_PROVIDERS.get(provider, {}).get("api_key_env", "DASHSCOPE_API_KEY")
-        return getattr(self, env_key, "") or self.DASHSCOPE_API_KEY
+        config = get_current_llm_config()
+        provider = config.provider if config and config.provider else self.LLM_PROVIDER
+        if config and config.api_key:
+            return config.api_key
+        # 只允许回退到当前厂商自己的平台 Key，绝不把其他厂商的 Key 发错端点。
+        return self._provider_env_key(provider)
 
     def get_active_base_url(self) -> str:
-        if self._user_provider:
-            return LLM_PROVIDERS.get(self._user_provider, {}).get("base_url", self.LLM_BASE_URL)
+        config = get_current_llm_config()
+        if config and config.provider:
+            return LLM_PROVIDERS.get(config.provider, {}).get("base_url", self.LLM_BASE_URL)
         return self.LLM_BASE_URL
 
     def get_active_model(self) -> str:
-        if self._user_model:
-            return self._user_model
+        config = get_current_llm_config()
+        if config and config.model_name:
+            return config.model_name
         return self.LLM_MODEL_NAME
-
-    def update_llm_config(self, provider: str = "", api_key: str = "", model_name: str = ""):
-        if provider:
-            self._user_provider = provider
-        if api_key:
-            self._user_api_key = api_key
-        if model_name:
-            self._user_model = model_name
 
     def is_api_key_configured(self) -> bool:
         return bool(self.get_active_api_key())

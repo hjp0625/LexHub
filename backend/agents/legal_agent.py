@@ -14,9 +14,8 @@ class LegalAgent(BaseAgent):
         session_id: str,
         history: list,
         skill_id: str = "legal_consultation",
+        user_id: str = "",
     ) -> AsyncGenerator[dict, None]:
-        self.skill_id = skill_id
-
         skill_labels = {
             "legal_consultation": "",
             "labor_dispute": "[劳动纠纷维权 Agent 启动]\n1. 分析劳动争议类型...",
@@ -25,16 +24,13 @@ class LegalAgent(BaseAgent):
         }
         step_prefix = skill_labels.get(skill_id, "")
 
-        from skills.skill_loader import get_skill
-        skill = get_skill(skill_id)
-        system_prompt = skill.system_prompt if skill and skill.system_prompt else None
-
         async for chunk in self.stream_chat(
             message=message,
             session_id=session_id,
             history=history,
-            system_prompt=system_prompt,
+            system_prompt=self._get_system_prompt(skill_id),
             step_prefix=step_prefix,
+            user_id=user_id,
         ):
             yield chunk
 
@@ -47,11 +43,13 @@ async def stream_legal_chat(
     session_id: str,
     history: list,
     skill_id: str = "legal_consultation",
+    user_id: str = "",
 ) -> AsyncGenerator[dict, None]:
     async for chunk in legal_agent.stream_chat_with_skill(
         message=message,
         session_id=session_id,
         history=history,
         skill_id=skill_id,
+        user_id=user_id,
     ):
         yield chunk

@@ -7,6 +7,7 @@ export const useAuthStore = defineStore('auth', () => {
   const userName = ref(localStorage.getItem('user_name') || '')
   const userEmail = ref(localStorage.getItem('user_email') || '')
   const userPlan = ref(localStorage.getItem('user_plan') || '免费版')
+  const isAdmin = ref(localStorage.getItem('user_is_admin') === 'true')
 
   const isAuthenticated = computed(() => !!token.value)
 
@@ -14,6 +15,7 @@ export const useAuthStore = defineStore('auth', () => {
     name: userName.value,
     email: userEmail.value,
     plan: userPlan.value,
+    is_admin: isAdmin.value,
   }))
 
   function _saveToStorage() {
@@ -21,6 +23,7 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.setItem('user_name', userName.value)
     localStorage.setItem('user_email', userEmail.value)
     localStorage.setItem('user_plan', userPlan.value)
+    localStorage.setItem('user_is_admin', String(isAdmin.value))
   }
 
   async function login(email: string, password: string) {
@@ -29,6 +32,7 @@ export const useAuthStore = defineStore('auth', () => {
     userName.value = result.user.name
     userEmail.value = result.user.email
     userPlan.value = result.user.plan
+    isAdmin.value = !!result.user.is_admin
     _saveToStorage()
     return result
   }
@@ -38,28 +42,27 @@ export const useAuthStore = defineStore('auth', () => {
     return result
   }
 
-  async function resetPassword(email: string, newPassword: string) {
-    return api.resetPassword(email, newPassword)
-  }
-
   function logout() {
     token.value = ''
     userName.value = ''
     userEmail.value = ''
     userPlan.value = '免费版'
+    isAdmin.value = false
     localStorage.removeItem('access_token')
     localStorage.removeItem('user_name')
     localStorage.removeItem('user_email')
     localStorage.removeItem('user_plan')
+    localStorage.removeItem('user_is_admin')
   }
 
   async function refreshUser() {
     if (!token.value) return
     try {
-      const user = await api.getCurrentUser(token.value)
+      const user = await api.getCurrentUser()
       userName.value = user.name
       userEmail.value = user.email
       userPlan.value = user.plan
+      isAdmin.value = !!user.is_admin
       _saveToStorage()
     } catch {
       logout()
@@ -76,11 +79,11 @@ export const useAuthStore = defineStore('auth', () => {
     userName,
     userEmail,
     userPlan,
+    isAdmin,
     isAuthenticated,
     userInfo,
     login,
     register,
-    resetPassword,
     logout,
     refreshUser,
     updateUserName,

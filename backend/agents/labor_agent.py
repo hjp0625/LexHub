@@ -9,7 +9,7 @@ from config import settings
 from tools.deli_tools import search_law, get_law_detail, search_case
 
 
-LABOR_SYSTEM_PROMPT = """你是"小理智法 AI - 劳动纠纷维权助手"，专注于中国劳动法领域的专业法律咨询。
+LABOR_SYSTEM_PROMPT = """你是"律枢 AI - 劳动纠纷维权助手"，专注于中国劳动法领域的专业法律咨询。
 
 你的专业范围：
 - 工资拖欠、加班费纠纷

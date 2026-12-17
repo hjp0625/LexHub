@@ -1,21 +1,25 @@
 import json
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 
 from models.request_models import ChatRequest
 from agents.legal_agent import stream_legal_chat
+from routers.deps import assert_session_access, current_user_id
 
 router = APIRouter(prefix="/api/chat", tags=["多轮法律咨询"])
 
 
 @router.post("/send")
-async def chat_send(req: ChatRequest):
+async def chat_send(req: ChatRequest, user_id: str = Depends(current_user_id)):
+    assert_session_access(req.session_id, user_id)
+
     async def event_generator():
         async for chunk in stream_legal_chat(
             message=req.message,
             session_id=req.session_id,
             history=[h.model_dump() for h in req.history],
             skill_id="legal_consultation",
+            user_id=user_id,
         ):
             data = json.dumps(chunk, ensure_ascii=False)
             yield f"data: {data}\n\n"

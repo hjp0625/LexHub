@@ -15,6 +15,8 @@ from agents.contract_templates import (
 from utils.law_utils import extract_law_id, search_relevant_legal_info
 from tools.deli_tools import search_law, get_law_detail, search_case
 from harness.trace import trace_manager
+from harness import tool_access
+from harness import tool_service
 
 OUTLINE_PROMPT = """你是一位资深合同起草专家。请根据以下信息，生成一份详细的合同大纲。
 
@@ -196,27 +198,29 @@ async def generate_contract_text(
         return {"contract_text": "", "template_id": template_id, "error": str(e)}
 
 
+@tool_access.with_agent("contract_draft_agent")
 async def search_relevant_laws(keyword: str) -> str:
     results = []
     try:
-        result = await search_law.ainvoke({"keyword": keyword})
-        if result and "不可用" not in result and "未找到" not in result:
-            results.append(f"【法规检索 - {keyword}】\n{result}")
-            law_id = extract_law_id(result)
+        out = await tool_service.invoke("search_law", {"keyword": keyword},
+                                        agent_id="contract_draft_agent", purpose="workflow")
+        if out.status == "ok":
+            results.append(f"【法规检索 - {keyword}】\n{out.to_text()}")
+            law_id = next((i.get("law_id") for i in out.items if i.get("law_id")), "")
             if law_id:
-                try:
-                    detail = await get_law_detail.ainvoke({"law_id": law_id})
-                    if detail and "不可用" not in detail:
-                        results.append(f"【法规详情】\n{detail[:1500]}")
-                except Exception:
-                    pass
+                detail = await tool_service.invoke("get_law_detail", {"law_id": law_id},
+                                                   agent_id="contract_draft_agent",
+                                                   purpose="workflow")
+                if detail.status == "ok":
+                    results.append(f"【法规详情】\n{detail.to_text()[:1500]}")
     except Exception:
         pass
 
     try:
-        result = await search_case.ainvoke({"keyword": keyword})
-        if result and "不可用" not in result and "未找到" not in result:
-            results.append(f"【案例检索 - {keyword}】\n{result[:800]}")
+        out2 = await tool_service.invoke("search_case", {"keyword": keyword},
+                                         agent_id="contract_draft_agent", purpose="workflow")
+        if out2.status == "ok":
+            results.append(f"【案例检索 - {keyword}】\n{out2.to_text()[:800]}")
     except Exception:
         pass
 

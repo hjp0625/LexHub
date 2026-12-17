@@ -6,7 +6,7 @@
       <div class="login-card">
         <div class="login-header">
           <i class="ph ph-scales text-5xl text-white"></i>
-          <h1 class="text-2xl font-bold text-white tracking-wide mt-3">小理智法 AI</h1>
+          <h1 class="text-2xl font-bold text-white tracking-wide mt-3">律枢 AI</h1>
           <p class="text-blue-100 text-sm mt-2">基于得理大模型与开悟平台的智能法律助手</p>
         </div>
         <div class="login-body">
@@ -41,7 +41,7 @@
       <aside class="sidebar" :class="{ collapsed: sidebarCollapsed }">
         <div class="sidebar-logo" @click="currentView = 'dashboard'">
           <i class="ph ph-scales text-2xl"></i>
-          <span v-if="!sidebarCollapsed" class="text-lg font-bold tracking-wide">小理智法</span>
+          <span v-if="!sidebarCollapsed" class="text-lg font-bold tracking-wide">律枢</span>
         </div>
         <nav class="sidebar-nav">
           <button v-for="item in navItems" :key="item.id" @click="currentView = item.id" :class="['sidebar-item', { active: currentView === item.id }]" :title="item.label">
@@ -1932,8 +1932,8 @@
                 <div class="space-y-4">
                   <div><label class="form-label">大模型厂商</label><select v-model="selectedProvider" @change="onProviderChange" class="form-input text-sm"><option v-for="p in providers" :key="p.id" :value="p.id">{{ p.name }}{{ p.has_env_key ? ' (已预置)' : '' }}</option></select></div>
                   <div><label class="form-label">模型</label><select v-model="llmModelName" class="form-input text-sm"><option v-for="m in currentModels" :key="m" :value="m">{{ m }}</option></select></div>
-                  <div><label class="form-label">API Key</label><div class="relative"><input :type="showApiKey ? 'text' : 'password'" v-model="llmApiKey" :placeholder="currentKeyHint" class="form-input text-sm font-mono !pr-10" :class="{ '!border-red-300': llmApiKey && !validateKeyFormat(llmApiKey) }" /><button type="button" @click="showApiKey = !showApiKey" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"><i :class="showApiKey ? 'ph ph-eye-slash' : 'ph ph-eye'" class="text-base"></i></button></div><p v-if="llmApiKey && !validateKeyFormat(llmApiKey)" class="text-red-500 text-xs mt-1">API Key 格式不正确，{{ currentKeyHint }}</p><p v-if="currentProviderHasEnvKey && !llmApiKey" class="text-slate-400 text-xs mt-1"><i class="ph ph-info text-xs mr-1"></i>该厂商已预置环境变量 Key，留空则使用预置 Key</p></div>
-                  <div class="flex justify-end space-x-3 pt-1"><button @click="handleValidateApiKey" :disabled="isValidatingKey || (!llmApiKey && !currentProviderHasEnvKey)" class="btn-outline text-sm"><i :class="isValidatingKey ? 'ph ph-spinner animate-spin' : 'ph ph-check-circle'" class="text-base mr-1.5"></i>{{ isValidatingKey ? '验证中...' : '验证 Key' }}</button><button @click="handleSaveConfig" :disabled="isSavingConfig" class="btn-primary text-sm"><i :class="isSavingConfig ? 'ph ph-spinner animate-spin' : 'ph ph-floppy-disk'" class="text-base mr-1.5"></i>{{ isSavingConfig ? '保存中...' : '保存配置' }}</button></div>
+                  <div><label class="form-label">API Key</label><div class="relative"><input :type="showApiKey ? 'text' : 'password'" v-model="llmApiKey" :placeholder="apiKeyPlaceholder" class="form-input text-sm font-mono !pr-10" :class="{ '!border-red-300': llmApiKey && !validateKeyFormat(llmApiKey) }" /><button type="button" @click="showApiKey = !showApiKey" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"><i :class="showApiKey ? 'ph ph-eye-slash' : 'ph ph-eye'" class="text-base"></i></button></div><p v-if="llmApiKey && !validateKeyFormat(llmApiKey)" class="text-red-500 text-xs mt-1">API Key 格式不正确，{{ currentKeyHint }}</p><p v-if="apiKeyMasked && !llmApiKey" class="text-slate-400 text-xs mt-1"><i class="ph ph-lock-key text-xs mr-1"></i>Key 已加密保存，页面不会回显；留空表示保持不变</p><p v-else-if="currentProviderHasEnvKey && !llmApiKey" class="text-slate-400 text-xs mt-1"><i class="ph ph-info text-xs mr-1"></i>该厂商已预置环境变量 Key，留空则使用预置 Key</p></div>
+                  <div class="flex justify-end space-x-3 pt-1"><button @click="handleValidateApiKey" :disabled="isValidatingKey || (!llmApiKey && !apiKeyMasked && !currentProviderHasEnvKey)" class="btn-outline text-sm"><i :class="isValidatingKey ? 'ph ph-spinner animate-spin' : 'ph ph-check-circle'" class="text-base mr-1.5"></i>{{ isValidatingKey ? '验证中...' : '验证 Key' }}</button><button @click="handleSaveConfig" :disabled="isSavingConfig" class="btn-primary text-sm"><i :class="isSavingConfig ? 'ph ph-spinner animate-spin' : 'ph ph-floppy-disk'" class="text-base mr-1.5"></i>{{ isSavingConfig ? '保存中...' : '保存配置' }}</button></div>
                   <div v-if="apiKeyValidation" class="p-3 rounded-lg text-sm" :class="apiKeyValidation.valid ? 'msg-success' : 'msg-error'">{{ apiKeyValidation.message }}</div>
                 </div>
               </div>
@@ -1996,7 +1996,7 @@ function showToast(msg, type = 'info') {
   toastTimer = setTimeout(() => { toastMessage.value = '' }, 3000)
 }
 
-const navItems = [
+const baseNavItems = [
   { id: 'dashboard', label: '工作台', icon: 'ph ph-house' },
   { id: 'chat', label: '法律咨询', icon: 'ph ph-chat-circle' },
   { id: 'doc-interpret', label: '文书解读', icon: 'ph ph-book-open-text' },
@@ -2006,10 +2006,11 @@ const navItems = [
   { id: 'proofread', label: '智能校对', icon: 'ph ph-text-aa' },
   { id: 'docgen', label: '文书生成', icon: 'ph ph-file-text' },
   { id: 'cases', label: '案件管理', icon: 'ph ph-briefcase' },
-  { id: 'trace', label: '执行追踪', icon: 'ph ph-flow-arrow' },
-  { id: 'deli-stats', label: 'API 统计', icon: 'ph ph-chart-bar' },
+  { id: 'trace', label: '执行追踪', icon: 'ph ph-flow-arrow', adminOnly: true },
+  { id: 'deli-stats', label: 'API 统计', icon: 'ph ph-chart-bar', adminOnly: true },
   { id: 'account', label: '账户设置', icon: 'ph ph-gear' },
 ]
+const navItems = computed(() => baseNavItems.filter(item => !item.adminOnly || authStore.isAdmin))
 
 const currentNavLabel = computed(() => {
   if (currentView.value === 'vertical-agent') return verticalAgentTitle.value
@@ -2020,7 +2021,7 @@ const currentNavLabel = computed(() => {
   if (currentView.value === 'doc-interpret') return '法律文书智能解读'
   if (currentView.value === 'trace') return 'Agent 执行追踪'
   if (currentView.value === 'deli-stats') return '得理 API 统计'
-  const item = navItems.find(i => i.id === currentView.value)
+  const item = navItems.value.find(i => i.id === currentView.value)
   return item ? item.label : '功能'
 })
 
@@ -2050,7 +2051,7 @@ function renderMarkdown(text) {
 }
 
 // Chat
-const chatMessages = ref([{ role: 'assistant', content: '您好！我是小理智法 AI 助手，可以为您解答法律问题、检索案例和法规。请描述您的法律问题。' }])
+const chatMessages = ref([{ role: 'assistant', content: '您好！我是小律，律枢 AI 的法律助手，可以为您解答法律问题、检索案例和法规。请描述您的法律问题。' }])
 const chatInput = ref('')
 const isChatTyping = ref(false)
 const chatContainer = ref(null)
@@ -2062,14 +2063,19 @@ const scrollToBottom = (el) => { nextTick(() => { if (el) el.scrollTop = el.scro
 async function handleChatSend() {
   if (!chatInput.value.trim() || isChatTyping.value) return
   const userMsg = chatInput.value
+  // 先取"此前的对话"作为 history（不含本轮），再把自己 push 进 UI。
+  // 否则 history 尾部就是本轮消息，后端又会把同一条作为 input 发一次，模型会看到两遍。
+  const history = chatMessages.value
+    .filter(m => (m.role === 'user' || m.role === 'assistant') && m.content)
+    .map(m => ({ role: m.role, content: m.content }))
+    .slice(-10)
   chatMessages.value.push({ role: 'user', content: userMsg })
   chatInput.value = ''
   isChatTyping.value = true
   agentStatusText.value = '意图识别中...'
   scrollToBottom(chatContainer.value)
   try {
-    const history = chatMessages.value.filter(m => m.role === 'user' || m.role === 'assistant').map(m => ({ role: m.role, content: m.content }))
-    const response = await api.sendChatMessage({ message: userMsg, session_id: currentSessionId.value, history: history.slice(-10) })
+    const response = await api.sendChatMessage({ message: userMsg, session_id: currentSessionId.value, history: history })
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     let assistantContent = ''
@@ -3536,6 +3542,7 @@ const verticalSkillNames = { labor: '劳动纠纷维权 Skill', compliance: '企
 const providers = ref([])
 const selectedProvider = ref('dashscope')
 const llmApiKey = ref('')
+const apiKeyMasked = ref('')
 const llmModelName = ref('qwen-turbo')
 const isSavingConfig = ref(false)
 const isValidatingKey = ref(false)
@@ -3546,6 +3553,7 @@ const currentProviderInfo = computed(() => providers.value.find(p => p.id === se
 const currentModels = computed(() => currentProviderInfo.value.models || ['qwen-turbo'])
 const currentKeyHint = computed(() => currentProviderInfo.value.key_hint || '请输入 API Key')
 const currentProviderHasEnvKey = computed(() => currentProviderInfo.value.has_env_key || false)
+const apiKeyPlaceholder = computed(() => apiKeyMasked.value ? `已保存 ${apiKeyMasked.value}，留空保持不变` : currentKeyHint.value)
 
 function validateKeyFormat(key) {
   if (!key) return true
@@ -3556,18 +3564,32 @@ function validateKeyFormat(key) {
 function onProviderChange() {
   const info = currentProviderInfo.value
   if (info.default_model) llmModelName.value = info.default_model
-  llmApiKey.value = ''; apiKeyValidation.value = null
+  llmApiKey.value = ''
+  apiKeyMasked.value = ''
+  apiKeyValidation.value = null
 }
 async function loadProviders() { try { const r = await api.getProviders(); providers.value = r.providers || [] } catch (e) { providers.value = [] } }
 async function loadAccountConfig() {
-  if (authStore.userEmail) { try { const c = await api.getAccountConfig(authStore.userEmail); if (c.provider) selectedProvider.value = c.provider; llmApiKey.value = c.llm_api_key || ''; llmModelName.value = c.model_name || 'qwen-turbo' } catch (e) { /* defaults */ } }
+  try {
+    const c = await api.getAccountConfig()
+    if (c.provider) selectedProvider.value = c.provider
+    llmApiKey.value = ''
+    apiKeyMasked.value = c.api_key_masked || ''
+    llmModelName.value = c.model_name || 'qwen-turbo'
+  } catch (e) { /* defaults */ }
 }
 async function checkApiKeyStatus() { try { const r = await api.checkApikey(); apiKeyConfigured.value = r.configured } catch (e) { apiKeyConfigured.value = false } }
 
 async function handleSaveConfig() {
   if (llmApiKey.value && !validateKeyFormat(llmApiKey.value)) { showToast('API Key 格式不正确', 'error'); return }
   isSavingConfig.value = true; apiKeyValidation.value = null
-  try { await api.saveAccountConfig({ provider: selectedProvider.value, llm_api_key: llmApiKey.value, model_name: llmModelName.value, email: authStore.userEmail }); apiKeyConfigured.value = true; showToast('配置已保存', 'success'); apiKeyValidation.value = { valid: true, message: '配置已保存成功' } }
+  try {
+    await api.saveAccountConfig({ provider: selectedProvider.value, llm_api_key: llmApiKey.value, model_name: llmModelName.value })
+    await loadAccountConfig()
+    await checkApiKeyStatus()
+    showToast('配置已保存', 'success')
+    apiKeyValidation.value = { valid: true, message: '配置已保存成功' }
+  }
   catch (e) { apiKeyValidation.value = { valid: false, message: `保存失败: ${e.message}` }; showToast('保存失败', 'error') }
   finally { isSavingConfig.value = false }
 }
@@ -3586,14 +3608,15 @@ async function handleAuth() {
   authError.value = ''; isAuthLoading.value = true
   try {
     if (isLogin.value) { await authStore.login(authEmail.value, authPassword.value) }
-    else { if (!registerName.value.trim()) { authError.value = '请输入姓名'; return }; if (authPassword.value.length < 6) { authError.value = '密码长度不能少于6位'; return }; await authStore.register(registerName.value, authEmail.value, authPassword.value); await authStore.login(authEmail.value, authPassword.value) }
+    else { if (!registerName.value.trim()) { authError.value = '请输入姓名'; return }; if (authPassword.value.length < 8) { authError.value = '密码长度不能少于8位'; return }; await authStore.register(registerName.value, authEmail.value, authPassword.value); await authStore.login(authEmail.value, authPassword.value) }
     await Promise.all([loadProviders(), loadAccountConfig(), checkApiKeyStatus(), loadCases(), loadContractCategories(), loadUserTemplates(), loadDocCategories()])
   } catch (e) { authError.value = e.message || '操作失败，请重试' }
   finally { isAuthLoading.value = false }
 }
-function handleLogout() {
+async function handleLogout() {
+  try { await api.logout() } catch (e) { /* 令牌已失效时仍清理本地状态 */ }
   authStore.logout(); currentView.value = 'dashboard'
-  chatMessages.value = [{ role: 'assistant', content: '您好！我是小理智法 AI 助手，可以为您解答法律问题、检索案例和法规。请描述您的法律问题。' }]
+  chatMessages.value = [{ role: 'assistant', content: '您好！我是小律，律枢 AI 的法律助手，可以为您解答法律问题、检索案例和法规。请描述您的法律问题。' }]
   generatedDocText.value = ''; contractStep.value = 1; contractResult.value = null; apiKeyConfigured.value = true
   resetDraft(); resetDocGen()
 }

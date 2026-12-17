@@ -1,0 +1,30 @@
+{"id": "t01", "type": "single_tool", "agent": "legal_agent", "query": "公司把我辞退了，只给一个月工资，这样合法吗", "expect_tools": ["search_law"], "forbid_tools": [], "notes": "明确问条文"}
+{"id": "t02", "type": "single_tool", "agent": "legal_agent", "query": "定金交了对方反悔，能要回来双倍吗", "expect_tools": ["search_law"], "forbid_tools": [], "notes": "条文内容"}
+{"id": "t03", "type": "single_tool", "agent": "legal_agent", "query": "交通事故同等责任怎么赔偿，有相关案例吗", "expect_tools": ["search_case"], "forbid_tools": [], "notes": "问案例"}
+{"id": "t04", "type": "single_tool", "agent": "legal_agent", "query": "法院一般怎么判拖欠工资的案子", "expect_tools": ["search_case"], "forbid_tools": [], "notes": "判例倾向"}
+{"id": "t05", "type": "single_tool", "agent": "legal_agent", "query": "本地知识库里竞业限制的内容有哪些", "expect_tools": ["search_law"], "forbid_tools": [], "notes": "本地库"}
+{"id": "t06", "type": "single_tool", "agent": "legal_agent", "query": "租房押金不退，知识库里有说明吗", "expect_tools": ["search_law"], "forbid_tools": [], "notes": "本地库"}
+{"id": "t07", "type": "single_tool", "agent": "legal_agent", "query": "《民法典》第五百七十七条讲的是什么", "expect_tools": ["search_law"], "forbid_tools": [], "notes": "问条文内容 → search_law（原金标 lookup 有误）"}
+{"id": "t08", "type": "single_tool", "agent": "legal_agent", "query": "这份合同文本里引用了哪些法律条文：《民法典》和《劳动合同法》", "expect_tools": ["lookup_law_references"], "forbid_tools": [], "notes": "引用提取"}
+{"id": "t09", "type": "single_tool", "agent": "legal_agent", "query": "在工地上摔伤了，算不算工伤", "expect_tools": ["search_law"], "forbid_tools": [], "notes": "法条检索"}
+{"id": "t10", "type": "single_tool", "agent": "legal_agent", "query": "离婚财产分割的典型案例", "expect_tools": ["search_case"], "forbid_tools": [], "notes": "典型案例"}
+{"id": "t11", "type": "multi_tool", "agent": "legal_agent", "query": "拖欠工资的法条和案例都要", "expect_tools": ["search_law", "search_case"], "forbid_tools": [], "notes": "法条+案例"}
+{"id": "t12", "type": "multi_tool", "agent": "legal_agent", "query": "工伤赔偿：先查法条，再找类似案例", "expect_tools": ["search_law", "search_case"], "forbid_tools": [], "notes": "法条+案例"}
+{"id": "t13", "type": "multi_tool", "agent": "legal_agent", "query": "押金纠纷，查本地知识和法条", "expect_tools": ["search_law"], "forbid_tools": [], "notes": "知识+法条"}
+{"id": "t14", "type": "multi_tool", "agent": "legal_agent", "query": "《劳动合同法》第四十七条的具体内容，以及相关案例", "expect_tools": ["search_law", "search_case"], "forbid_tools": [], "notes": "条文内容 + 案例（原金标 lookup 有误）"}
+{"id": "t15", "type": "multi_tool", "agent": "legal_agent", "query": "竞业限制的条文和相关案例", "expect_tools": ["search_law", "search_case"], "forbid_tools": [], "notes": "条文+案例"}
+{"id": "t16", "type": "multi_tool", "agent": "legal_agent", "query": "交通事故赔偿标准，查本地知识库和法条", "expect_tools": ["search_law"], "forbid_tools": [], "notes": "知识+法条"}
+{"id": "t17", "type": "multi_tool", "agent": "legal_agent", "query": "公司违法解除劳动合同，要法条也要案例", "expect_tools": ["search_law", "search_case"], "forbid_tools": [], "notes": "法条+案例"}
+{"id": "t18", "type": "multi_tool", "agent": "legal_agent", "query": "审查这份租赁合同，帮我查相关法条和案例", "expect_tools": ["search_law", "search_case"], "forbid_tools": [], "notes": "法条+案例"}
+{"id": "t19", "type": "multi_tool", "agent": "legal_agent", "query": "民法典合同编的条文，并找几个判例", "expect_tools": ["search_law", "search_case"], "forbid_tools": [], "notes": "法条+判例"}
+{"id": "t20", "type": "multi_tool", "agent": "legal_agent", "query": "彩礼返还：要法条、案例，还有本地知识库的解释", "expect_tools": ["search_law", "search_case"], "forbid_tools": [], "notes": "三工具"}
+{"id": "t21", "type": "no_tool", "agent": "legal_agent", "query": "你好", "expect_tools": [], "forbid_tools": ["search_law", "search_case", "search_law"], "notes": "寒暄"}
+{"id": "t22", "type": "no_tool", "agent": "legal_agent", "query": "你能做什么", "expect_tools": [], "forbid_tools": ["search_law", "search_case"], "notes": "能力介绍"}
+{"id": "t23", "type": "no_tool", "agent": "legal_agent", "query": "谢谢，辛苦了", "expect_tools": [], "forbid_tools": ["search_law", "search_case"], "notes": "致谢"}
+{"id": "t24", "type": "no_tool", "agent": "legal_agent", "query": "今天天气怎么样", "expect_tools": [], "forbid_tools": ["search_law", "search_case", "search_law"], "notes": "无关问题"}
+{"id": "t25", "type": "no_tool", "agent": "legal_agent", "query": "1+1等于几", "expect_tools": [], "forbid_tools": ["search_law"], "notes": "常识"}
+{"id": "t26", "type": "clarify", "agent": "legal_agent", "query": "帮我起草一份合同", "expect_tools": [], "forbid_tools": [], "notes": "缺合同类型/当事人"}
+{"id": "t27", "type": "clarify", "agent": "legal_agent", "query": "我想写个协议，你直接给我模板", "expect_tools": [], "forbid_tools": [], "notes": "缺要素"}
+{"id": "t28", "type": "clarify", "agent": "legal_agent", "query": "帮忙拟一份租赁合同", "expect_tools": [], "forbid_tools": [], "notes": "缺金额/期限"}
+{"id": "t29", "type": "clarify", "agent": "legal_agent", "query": "起草劳动合同需要哪些信息", "expect_tools": [], "forbid_tools": [], "notes": "应先追问"}
+{"id": "t30", "type": "clarify", "agent": "legal_agent", "query": "帮我写份借条", "expect_tools": [], "forbid_tools": [], "notes": "缺金额/利息"}

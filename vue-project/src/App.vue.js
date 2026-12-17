@@ -39,7 +39,7 @@ function showToast(msg, type = 'info') {
         clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { toastMessage.value = ''; }, 3000);
 }
-const navItems = [
+const baseNavItems = [
     { id: 'dashboard', label: '工作台', icon: 'ph ph-house' },
     { id: 'chat', label: '法律咨询', icon: 'ph ph-chat-circle' },
     { id: 'doc-interpret', label: '文书解读', icon: 'ph ph-book-open-text' },
@@ -49,8 +49,11 @@ const navItems = [
     { id: 'proofread', label: '智能校对', icon: 'ph ph-text-aa' },
     { id: 'docgen', label: '文书生成', icon: 'ph ph-file-text' },
     { id: 'cases', label: '案件管理', icon: 'ph ph-briefcase' },
+    { id: 'trace', label: '执行追踪', icon: 'ph ph-flow-arrow', adminOnly: true },
+    { id: 'deli-stats', label: 'API 统计', icon: 'ph ph-chart-bar', adminOnly: true },
     { id: 'account', label: '账户设置', icon: 'ph ph-gear' },
 ];
+const navItems = computed(() => baseNavItems.filter(item => !item.adminOnly || authStore.isAdmin));
 const currentNavLabel = computed(() => {
     if (currentView.value === 'vertical-agent')
         return verticalAgentTitle.value;
@@ -64,7 +67,11 @@ const currentNavLabel = computed(() => {
         return '法律文书生成';
     if (currentView.value === 'doc-interpret')
         return '法律文书智能解读';
-    const item = navItems.find(i => i.id === currentView.value);
+    if (currentView.value === 'trace')
+        return 'Agent 执行追踪';
+    if (currentView.value === 'deli-stats')
+        return '得理 API 统计';
+    const item = navItems.value.find(i => i.id === currentView.value);
     return item ? item.label : '功能';
 });
 const dashboardFeatures = [
@@ -90,7 +97,7 @@ function renderMarkdown(text) {
         .replace(/\n/g, '<br/>');
 }
 // Chat
-const chatMessages = ref([{ role: 'assistant', content: '您好！我是小理智法 AI 助手，可以为您解答法律问题、检索案例和法规。请描述您的法律问题。' }]);
+const chatMessages = ref([{ role: 'assistant', content: '您好！我是小律，律枢 AI 的法律助手，可以为您解答法律问题、检索案例和法规。请描述您的法律问题。' }]);
 const chatInput = ref('');
 const isChatTyping = ref(false);
 const chatContainer = ref(null);
@@ -102,14 +109,19 @@ async function handleChatSend() {
     if (!chatInput.value.trim() || isChatTyping.value)
         return;
     const userMsg = chatInput.value;
+    // 先取"此前的对话"作为 history（不含本轮），再把自己 push 进 UI。
+    // 否则 history 尾部就是本轮消息，后端又会把同一条作为 input 发一次，模型会看到两遍。
+    const history = chatMessages.value
+        .filter(m => (m.role === 'user' || m.role === 'assistant') && m.content)
+        .map(m => ({ role: m.role, content: m.content }))
+        .slice(-10);
     chatMessages.value.push({ role: 'user', content: userMsg });
     chatInput.value = '';
     isChatTyping.value = true;
     agentStatusText.value = '意图识别中...';
     scrollToBottom(chatContainer.value);
     try {
-        const history = chatMessages.value.filter(m => m.role === 'user' || m.role === 'assistant').map(m => ({ role: m.role, content: m.content }));
-        const response = await api.sendChatMessage({ message: userMsg, session_id: currentSessionId.value, history: history.slice(-10) });
+        const response = await api.sendChatMessage({ message: userMsg, session_id: currentSessionId.value, history: history });
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let assistantContent = '';
@@ -246,6 +258,7 @@ const contractText = ref('');
 const contractFileInput = ref(null);
 const contractResult = ref(null);
 const contractProgress = ref('正在提取关键条款...');
+const contractReviewMode = ref('single'); // 'single' | 'collaborative'
 function handleContractFileSelect(event) { const file = event.target.files?.[0]; if (file)
     submitContractReview(file, null); }
 function handleContractDrop(event) { const file = event.dataTransfer?.files?.[0]; if (file)
@@ -254,13 +267,24 @@ function handleContractTextSubmit() { if (contractText.value.trim())
     submitContractReview(null, contractText.value.trim()); }
 async function submitContractReview(file, text) {
     contractStep.value = 2;
-    contractProgress.value = '正在提取关键条款...';
-    const t = setInterval(() => { if (contractProgress.value.includes('提取'))
-        contractProgress.value = '合规性验证中...';
-    else if (contractProgress.value.includes('合规'))
-        contractProgress.value = '检测缺失条款中...'; }, 1500);
+    const isCollaborative = contractReviewMode.value === 'collaborative';
+    const singleProgressSteps = ['正在提取关键条款...', '合规性验证中...', '检测缺失条款中...'];
+    const collaborativeProgressSteps = ['规划审查维度...', '完整性审查中...', '合规性审查中...', '风险审查中...', '汇总审查报告...'];
+    const steps = isCollaborative ? collaborativeProgressSteps : singleProgressSteps;
+    contractProgress.value = steps[0];
+    let stepIdx = 0;
+    const t = setInterval(() => {
+        stepIdx++;
+        if (stepIdx < steps.length)
+            contractProgress.value = steps[stepIdx];
+    }, 1500);
     try {
-        contractResult.value = await api.reviewContract(file, text);
+        if (isCollaborative) {
+            contractResult.value = await api.collaborativeReview(file || undefined, text || undefined);
+        }
+        else {
+            contractResult.value = await api.reviewContract(file, text);
+        }
         contractStep.value = 3;
     }
     catch (e) {
@@ -1614,10 +1638,75 @@ async function handleDeleteCase(id) { try {
 catch (e) {
     showToast('删除失败', 'error');
 } }
+// Trace - Agent 执行追踪
+const traceList = ref([]);
+const isLoadingTraces = ref(false);
+const expandedTraceId = ref(null);
+async function loadTraces() {
+    isLoadingTraces.value = true;
+    try {
+        const res = await api.getRecentTraces();
+        traceList.value = res.traces || [];
+    }
+    catch (e) {
+        traceList.value = [];
+    }
+    finally {
+        isLoadingTraces.value = false;
+    }
+}
+function toggleTraceExpand(traceId) {
+    expandedTraceId.value = expandedTraceId.value === traceId ? null : traceId;
+}
+// Deli API Stats
+const deliStats = ref(null);
+const isLoadingDeliStats = ref(false);
+async function loadDeliStats() {
+    isLoadingDeliStats.value = true;
+    try {
+        deliStats.value = await api.getDeliStats();
+    }
+    catch (e) {
+        deliStats.value = null;
+    }
+    finally {
+        isLoadingDeliStats.value = false;
+    }
+}
+// Similar Cases
+const similarCasesMap = ref({});
+const isLoadingSimilarCases = ref({});
+async function searchSimilarCases(caseId) {
+    isLoadingSimilarCases.value[caseId] = true;
+    try {
+        const res = await api.searchSimilarCases(caseId);
+        similarCasesMap.value[caseId] = res.similar_cases || [];
+    }
+    catch (e) {
+        similarCasesMap.value[caseId] = [];
+        showToast('搜索相似案例失败', 'error');
+    }
+    finally {
+        isLoadingSimilarCases.value[caseId] = false;
+    }
+}
+function toggleSimilarCases(caseId) {
+    if (similarCasesMap.value[caseId]) {
+        delete similarCasesMap.value[caseId];
+        similarCasesMap.value = { ...similarCasesMap.value };
+    }
+    else {
+        searchSimilarCases(caseId);
+    }
+}
+// Skill names
+const chatSkillName = ref('通用法律咨询 Skill');
+const verticalSkillNames = { labor: '劳动纠纷维权 Skill', compliance: '企业合规检查 Skill', marriage: '婚姻与财产分割 Skill' };
 // Account / API Key
 const providers = ref([]);
 const selectedProvider = ref('dashscope');
 const llmApiKey = ref('');
+const apiKeyMasked = ref('');
 const llmModelName = ref('qwen-turbo');
 const isSavingConfig = ref(false);
 const isValidatingKey = ref(false);
@@ -1627,6 +1716,7 @@ const currentProviderInfo = computed(() => providers.value.find(p => p.id === se
 const currentModels = computed(() => currentProviderInfo.value.models || ['qwen-turbo']);
 const currentKeyHint = computed(() => currentProviderInfo.value.key_hint || '请输入 API Key');
 const currentProviderHasEnvKey = computed(() => currentProviderInfo.value.has_env_key || false);
+const apiKeyPlaceholder = computed(() => apiKeyMasked.value ? `已保存 ${apiKeyMasked.value}，留空保持不变` : currentKeyHint.value);
 function validateKeyFormat(key) {
     if (!key)
         return true;
@@ -1650,16 +1740,15 @@ catch (e) {
     providers.value = [];
 } }
 async function loadAccountConfig() {
-    if (authStore.userEmail) {
-        try {
-            const c = await api.getAccountConfig(authStore.userEmail);
-            if (c.provider)
-                selectedProvider.value = c.provider;
-            llmApiKey.value = c.llm_api_key || '';
-            llmModelName.value = c.model_name || 'qwen-turbo';
-        }
-        catch (e) { /* defaults */ }
+    try {
+        const c = await api.getAccountConfig();
+        if (c.provider)
+            selectedProvider.value = c.provider;
+        llmApiKey.value = '';
+        apiKeyMasked.value = c.api_key_masked || '';
+        llmModelName.value = c.model_name || 'qwen-turbo';
     }
+    catch (e) { /* defaults */ }
 }
 async function checkApiKeyStatus() { try {
     const r = await api.checkApikey();
@@ -1676,8 +1765,9 @@ async function handleSaveConfig() {
     isSavingConfig.value = true;
     apiKeyValidation.value = null;
     try {
-        await api.saveAccountConfig({ provider: selectedProvider.value, llm_api_key: llmApiKey.value, model_name: llmModelName.value, email: authStore.userEmail });
-        apiKeyConfigured.value = true;
+        await api.saveAccountConfig({ provider: selectedProvider.value, llm_api_key: llmApiKey.value, model_name: llmModelName.value });
+        await loadAccountConfig();
+        await checkApiKeyStatus();
         showToast('配置已保存', 'success');
         apiKeyValidation.value = { valid: true, message: '配置已保存成功' };
     }
@@ -1731,8 +1821,8 @@ async function handleAuth() {
                 return;
             }
             ;
-            if (authPassword.value.length < 6) {
-                authError.value = '密码长度不能少于6位';
+            if (authPassword.value.length < 8) {
+                authError.value = '密码长度不能少于8位';
                 return;
             }
             ;
@@ -1751,7 +1841,7 @@ async function handleAuth() {
 function handleLogout() {
     authStore.logout();
     currentView.value = 'dashboard';
-    chatMessages.value = [{ role: 'assistant', content: '您好！我是小理智法 AI 助手，可以为您解答法律问题、检索案例和法规。请描述您的法律问题。' }];
+    chatMessages.value = [{ role: 'assistant', content: '您好！我是小律，律枢 AI 的法律助手，可以为您解答法律问题、检索案例和法规。请描述您的法律问题。' }];
     generatedDocText.value = '';
     contractStep.value = 1;
     contractResult.value = null;
@@ -1774,6 +1864,10 @@ watch(currentView, (val) => {
     }
     if (val === 'docgen')
         loadDocCategories();
+    if (val === 'trace')
+        loadTraces();
+    if (val === 'deli-stats')
+        loadDeliStats();
 });
 const __VLS_ctx = {
     ...{},
@@ -2309,6 +2403,33 @@ else {
         /** @type {__VLS_StyleScopedClasses['chat-page']} */ ;
         /** @type {__VLS_StyleScopedClasses['animate-fade-in']} */ ;
         __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+            ...{ class: "px-4 pt-3" },
+        });
+        /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+        /** @type {__VLS_StyleScopedClasses['pt-3']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.span, __VLS_intrinsics.span)({
+            ...{ class: "inline-flex items-center px-4 py-2 bg-blue-50 text-blue-700 rounded-full text-sm font-medium border border-blue-200" },
+        });
+        /** @type {__VLS_StyleScopedClasses['inline-flex']} */ ;
+        /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+        /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+        /** @type {__VLS_StyleScopedClasses['py-2']} */ ;
+        /** @type {__VLS_StyleScopedClasses['bg-blue-50']} */ ;
+        /** @type {__VLS_StyleScopedClasses['text-blue-700']} */ ;
+        /** @type {__VLS_StyleScopedClasses['rounded-full']} */ ;
+        /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+        /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+        /** @type {__VLS_StyleScopedClasses['border']} */ ;
+        /** @type {__VLS_StyleScopedClasses['border-blue-200']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+            ...{ class: "ph ph-robot text-base mr-2" },
+        });
+        /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+        /** @type {__VLS_StyleScopedClasses['ph-robot']} */ ;
+        /** @type {__VLS_StyleScopedClasses['text-base']} */ ;
+        /** @type {__VLS_StyleScopedClasses['mr-2']} */ ;
+        (__VLS_ctx.chatSkillName);
+        __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
             ...{ class: "chat-messages" },
             ref: "chatContainer",
         });
@@ -2339,7 +2460,7 @@ else {
             __VLS_asFunctionalDirective(__VLS_directives.vHtml, {})(null, { ...__VLS_directiveBindingRestFields, value: (__VLS_ctx.renderMarkdown(msg.content)) }, null, null);
             /** @type {__VLS_StyleScopedClasses['chat-msg-content']} */ ;
             // @ts-ignore
-            [currentView, chatMessages, renderMarkdown,];
+            [currentView, chatSkillName, chatMessages, renderMarkdown,];
         }
         if (__VLS_ctx.isChatTyping) {
             __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
@@ -2460,7 +2581,7 @@ else {
             /** @type {__VLS_StyleScopedClasses['ph-robot']} */ ;
             /** @type {__VLS_StyleScopedClasses['text-base']} */ ;
             /** @type {__VLS_StyleScopedClasses['mr-2']} */ ;
-            (__VLS_ctx.verticalAgentTitle);
+            (__VLS_ctx.verticalSkillNames[__VLS_ctx.verticalAgentType] || __VLS_ctx.verticalAgentTitle);
         }
         for (const [msg, i] of __VLS_vFor((__VLS_ctx.verticalChatMessages))) {
             __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
@@ -2488,7 +2609,7 @@ else {
             __VLS_asFunctionalDirective(__VLS_directives.vHtml, {})(null, { ...__VLS_directiveBindingRestFields, value: (__VLS_ctx.renderMarkdown(msg.content)) }, null, null);
             /** @type {__VLS_StyleScopedClasses['chat-msg-content']} */ ;
             // @ts-ignore
-            [currentView, renderMarkdown, isChatTyping, isChatTyping, agentStatusText, agentStatusText, handleChatSend, handleChatSend, chatInput, chatInput, verticalAgentTitle, verticalAgentTitle, verticalChatMessages,];
+            [currentView, renderMarkdown, isChatTyping, isChatTyping, agentStatusText, agentStatusText, handleChatSend, handleChatSend, chatInput, chatInput, verticalAgentTitle, verticalAgentTitle, verticalSkillNames, verticalAgentType, verticalChatMessages,];
         }
         if (__VLS_ctx.isVerticalTyping) {
             __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
@@ -2602,6 +2723,61 @@ else {
         });
         /** @type {__VLS_StyleScopedClasses['text-slate-500']} */ ;
         /** @type {__VLS_StyleScopedClasses['mt-1']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+            ...{ class: "flex items-center space-x-2 mt-3" },
+        });
+        /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+        /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+        /** @type {__VLS_StyleScopedClasses['space-x-2']} */ ;
+        /** @type {__VLS_StyleScopedClasses['mt-3']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.button, __VLS_intrinsics.button)({
+            ...{ onClick: (...[$event]) => {
+                    if (!!(!__VLS_ctx.authStore.isAuthenticated))
+                        return;
+                    if (!(__VLS_ctx.currentView === 'contract'))
+                        return;
+                    __VLS_ctx.contractReviewMode = 'single';
+                    // @ts-ignore
+                    [currentView, isVerticalTyping, isVerticalTyping, verticalAgentStatusText, verticalAgentStatusText, handleVerticalChatSend, handleVerticalChatSend, verticalChatInput, verticalChatInput, contractReviewMode,];
+                } },
+            ...{ class: (['px-4 py-2 rounded-lg text-sm font-medium transition-colors', __VLS_ctx.contractReviewMode === 'single' ? 'bg-indigo-500 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200']) },
+        });
+        /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+        /** @type {__VLS_StyleScopedClasses['py-2']} */ ;
+        /** @type {__VLS_StyleScopedClasses['rounded-lg']} */ ;
+        /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+        /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+        /** @type {__VLS_StyleScopedClasses['transition-colors']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+            ...{ class: "ph ph-user mr-1.5" },
+        });
+        /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+        /** @type {__VLS_StyleScopedClasses['ph-user']} */ ;
+        /** @type {__VLS_StyleScopedClasses['mr-1.5']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.button, __VLS_intrinsics.button)({
+            ...{ onClick: (...[$event]) => {
+                    if (!!(!__VLS_ctx.authStore.isAuthenticated))
+                        return;
+                    if (!(__VLS_ctx.currentView === 'contract'))
+                        return;
+                    __VLS_ctx.contractReviewMode = 'collaborative';
+                    // @ts-ignore
+                    [contractReviewMode, contractReviewMode,];
+                } },
+            ...{ class: (['px-4 py-2 rounded-lg text-sm font-medium transition-colors', __VLS_ctx.contractReviewMode === 'collaborative' ? 'bg-indigo-500 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200']) },
+        });
+        /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+        /** @type {__VLS_StyleScopedClasses['py-2']} */ ;
+        /** @type {__VLS_StyleScopedClasses['rounded-lg']} */ ;
+        /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+        /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+        /** @type {__VLS_StyleScopedClasses['transition-colors']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+            ...{ class: "ph ph-users mr-1.5" },
+        });
+        /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+        /** @type {__VLS_StyleScopedClasses['ph-users']} */ ;
+        /** @type {__VLS_StyleScopedClasses['mr-1.5']} */ ;
         if (__VLS_ctx.contractStep === 1) {
             __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
                 ...{ class: "space-y-5" },
@@ -2617,7 +2793,7 @@ else {
                             return;
                         __VLS_ctx.contractFileInput?.click();
                         // @ts-ignore
-                        [currentView, isVerticalTyping, isVerticalTyping, verticalAgentStatusText, verticalAgentStatusText, handleVerticalChatSend, handleVerticalChatSend, verticalChatInput, verticalChatInput, contractStep, contractFileInput,];
+                        [contractReviewMode, contractStep, contractFileInput,];
                     } },
                 ...{ onDragover: () => { } },
                 ...{ onDrop: (__VLS_ctx.handleContractDrop) },
@@ -2741,6 +2917,33 @@ else {
             /** @type {__VLS_StyleScopedClasses['font-semibold']} */ ;
             /** @type {__VLS_StyleScopedClasses['text-slate-800']} */ ;
             /** @type {__VLS_StyleScopedClasses['mb-4']} */ ;
+            if (__VLS_ctx.contractReviewMode === 'collaborative') {
+                __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                    ...{ class: "mb-3" },
+                });
+                /** @type {__VLS_StyleScopedClasses['mb-3']} */ ;
+                __VLS_asFunctionalElement1(__VLS_intrinsics.span, __VLS_intrinsics.span)({
+                    ...{ class: "inline-flex items-center px-2.5 py-1 bg-indigo-50 text-indigo-700 rounded-full text-xs font-medium border border-indigo-200" },
+                });
+                /** @type {__VLS_StyleScopedClasses['inline-flex']} */ ;
+                /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+                /** @type {__VLS_StyleScopedClasses['px-2.5']} */ ;
+                /** @type {__VLS_StyleScopedClasses['py-1']} */ ;
+                /** @type {__VLS_StyleScopedClasses['bg-indigo-50']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-indigo-700']} */ ;
+                /** @type {__VLS_StyleScopedClasses['rounded-full']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+                /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+                /** @type {__VLS_StyleScopedClasses['border']} */ ;
+                /** @type {__VLS_StyleScopedClasses['border-indigo-200']} */ ;
+                __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+                    ...{ class: "ph ph-users text-xs mr-1" },
+                });
+                /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+                /** @type {__VLS_StyleScopedClasses['ph-users']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+                /** @type {__VLS_StyleScopedClasses['mr-1']} */ ;
+            }
             __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
                 ...{ class: "space-y-3 text-sm" },
             });
@@ -2817,7 +3020,7 @@ else {
                 /** @type {__VLS_StyleScopedClasses['flex-shrink-0']} */ ;
                 (risk.clause);
                 // @ts-ignore
-                [contractStep, contractStep, handleContractDrop, handleContractFileSelect, contractText, contractText, handleContractTextSubmit, contractProgress, contractResult, contractResult, contractResult, contractResult, contractResult, contractResult, contractResult,];
+                [contractReviewMode, contractStep, contractStep, handleContractDrop, handleContractFileSelect, contractText, contractText, handleContractTextSubmit, contractProgress, contractResult, contractResult, contractResult, contractResult, contractResult, contractResult, contractResult,];
             }
             for (const [missing, idx] of __VLS_vFor((__VLS_ctx.contractResult.missing_clauses))) {
                 __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
@@ -12015,9 +12218,33 @@ else {
                                 return;
                             if (!!(__VLS_ctx.casesList.length === 0))
                                 return;
+                            __VLS_ctx.toggleSimilarCases(c.id);
+                            // @ts-ignore
+                            [handleCreateCase, casesList, casesList, toggleSimilarCases,];
+                        } },
+                    ...{ class: "btn-outline text-xs px-2 py-1" },
+                });
+                /** @type {__VLS_StyleScopedClasses['btn-outline']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+                /** @type {__VLS_StyleScopedClasses['px-2']} */ ;
+                /** @type {__VLS_StyleScopedClasses['py-1']} */ ;
+                __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+                    ...{ class: "ph ph-magnifying-glass mr-1" },
+                });
+                /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+                /** @type {__VLS_StyleScopedClasses['ph-magnifying-glass']} */ ;
+                /** @type {__VLS_StyleScopedClasses['mr-1']} */ ;
+                __VLS_asFunctionalElement1(__VLS_intrinsics.button, __VLS_intrinsics.button)({
+                    ...{ onClick: (...[$event]) => {
+                            if (!!(!__VLS_ctx.authStore.isAuthenticated))
+                                return;
+                            if (!(__VLS_ctx.currentView === 'cases'))
+                                return;
+                            if (!!(__VLS_ctx.casesList.length === 0))
+                                return;
                             __VLS_ctx.handleDeleteCase(c.id);
                             // @ts-ignore
-                            [handleCreateCase, casesList, casesList, handleDeleteCase,];
+                            [handleDeleteCase,];
                         } },
                     ...{ class: "p-1 text-slate-300 hover:text-red-500 transition-colors" },
                 });
@@ -12031,9 +12258,785 @@ else {
                 /** @type {__VLS_StyleScopedClasses['ph']} */ ;
                 /** @type {__VLS_StyleScopedClasses['ph-trash']} */ ;
                 /** @type {__VLS_StyleScopedClasses['text-base']} */ ;
+                if (__VLS_ctx.isLoadingSimilarCases[c.id]) {
+                    __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                        ...{ class: "mt-3 text-center text-sm text-slate-400" },
+                    });
+                    /** @type {__VLS_StyleScopedClasses['mt-3']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['text-center']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['text-slate-400']} */ ;
+                    __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+                        ...{ class: "ph ph-spinner animate-spin mr-1" },
+                    });
+                    /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['ph-spinner']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['animate-spin']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['mr-1']} */ ;
+                }
+                if (__VLS_ctx.similarCasesMap[c.id]) {
+                    __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                        ...{ class: "mt-3 space-y-2" },
+                    });
+                    /** @type {__VLS_StyleScopedClasses['mt-3']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['space-y-2']} */ ;
+                    __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                        ...{ class: "text-xs font-medium text-slate-600 mb-1" },
+                    });
+                    /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['text-slate-600']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['mb-1']} */ ;
+                    for (const [sc] of __VLS_vFor((__VLS_ctx.similarCasesMap[c.id]))) {
+                        __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                            key: (sc.title),
+                            ...{ class: "p-2 bg-slate-50 rounded-lg text-sm" },
+                        });
+                        /** @type {__VLS_StyleScopedClasses['p-2']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['bg-slate-50']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['rounded-lg']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+                        __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                            ...{ class: "font-medium text-slate-800" },
+                        });
+                        /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['text-slate-800']} */ ;
+                        (sc.title);
+                        __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                            ...{ class: "text-xs text-slate-500 mt-0.5" },
+                        });
+                        /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['text-slate-500']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['mt-0.5']} */ ;
+                        (sc.case_type);
+                        ((sc.similarity * 100).toFixed(0));
+                        if (sc.preview) {
+                            __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                                ...{ class: "text-xs text-slate-400 mt-1" },
+                            });
+                            /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+                            /** @type {__VLS_StyleScopedClasses['text-slate-400']} */ ;
+                            /** @type {__VLS_StyleScopedClasses['mt-1']} */ ;
+                            (sc.preview);
+                        }
+                        // @ts-ignore
+                        [isLoadingSimilarCases, similarCasesMap, similarCasesMap,];
+                    }
+                    __VLS_asFunctionalElement1(__VLS_intrinsics.button, __VLS_intrinsics.button)({
+                        ...{ onClick: (...[$event]) => {
+                                if (!!(!__VLS_ctx.authStore.isAuthenticated))
+                                    return;
+                                if (!(__VLS_ctx.currentView === 'cases'))
+                                    return;
+                                if (!!(__VLS_ctx.casesList.length === 0))
+                                    return;
+                                if (!(__VLS_ctx.similarCasesMap[c.id]))
+                                    return;
+                                delete __VLS_ctx.similarCasesMap[c.id];
+                                __VLS_ctx.similarCasesMap = { ...__VLS_ctx.similarCasesMap };
+                                // @ts-ignore
+                                [similarCasesMap, similarCasesMap, similarCasesMap,];
+                            } },
+                        ...{ class: "text-xs text-slate-400 hover:text-slate-600 mt-1" },
+                    });
+                    /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['text-slate-400']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['hover:text-slate-600']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['mt-1']} */ ;
+                }
                 // @ts-ignore
                 [];
             }
+        }
+    }
+    if (__VLS_ctx.currentView === 'trace') {
+        __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+            ...{ class: "page-container animate-fade-in" },
+        });
+        /** @type {__VLS_StyleScopedClasses['page-container']} */ ;
+        /** @type {__VLS_StyleScopedClasses['animate-fade-in']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+            ...{ class: "flex justify-between items-center mb-6" },
+        });
+        /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+        /** @type {__VLS_StyleScopedClasses['justify-between']} */ ;
+        /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+        /** @type {__VLS_StyleScopedClasses['mb-6']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({});
+        __VLS_asFunctionalElement1(__VLS_intrinsics.h1, __VLS_intrinsics.h1)({
+            ...{ class: "text-2xl font-bold text-slate-800 flex items-center" },
+        });
+        /** @type {__VLS_StyleScopedClasses['text-2xl']} */ ;
+        /** @type {__VLS_StyleScopedClasses['font-bold']} */ ;
+        /** @type {__VLS_StyleScopedClasses['text-slate-800']} */ ;
+        /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+        /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+            ...{ class: "ph ph-flow-arrow text-2xl text-indigo-600 mr-2" },
+        });
+        /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+        /** @type {__VLS_StyleScopedClasses['ph-flow-arrow']} */ ;
+        /** @type {__VLS_StyleScopedClasses['text-2xl']} */ ;
+        /** @type {__VLS_StyleScopedClasses['text-indigo-600']} */ ;
+        /** @type {__VLS_StyleScopedClasses['mr-2']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+            ...{ class: "text-slate-500 mt-1" },
+        });
+        /** @type {__VLS_StyleScopedClasses['text-slate-500']} */ ;
+        /** @type {__VLS_StyleScopedClasses['mt-1']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.button, __VLS_intrinsics.button)({
+            ...{ onClick: (__VLS_ctx.loadTraces) },
+            disabled: (__VLS_ctx.isLoadingTraces),
+            ...{ class: "btn-primary text-sm" },
+        });
+        /** @type {__VLS_StyleScopedClasses['btn-primary']} */ ;
+        /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+            ...{ class: (__VLS_ctx.isLoadingTraces ? 'ph ph-spinner animate-spin' : 'ph ph-arrows-clockwise') },
+            ...{ class: "mr-1.5" },
+        });
+        /** @type {__VLS_StyleScopedClasses['mr-1.5']} */ ;
+        if (__VLS_ctx.isLoadingTraces && !__VLS_ctx.traceList.length) {
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "card text-center py-16" },
+            });
+            /** @type {__VLS_StyleScopedClasses['card']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['py-16']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "spinner-lg mx-auto mb-5" },
+            });
+            /** @type {__VLS_StyleScopedClasses['spinner-lg']} */ ;
+            /** @type {__VLS_StyleScopedClasses['mx-auto']} */ ;
+            /** @type {__VLS_StyleScopedClasses['mb-5']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                ...{ class: "text-slate-500 text-sm" },
+            });
+            /** @type {__VLS_StyleScopedClasses['text-slate-500']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+        }
+        else if (!__VLS_ctx.traceList.length) {
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "card text-center py-16" },
+            });
+            /** @type {__VLS_StyleScopedClasses['card']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['py-16']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+                ...{ class: "ph ph-flow-arrow text-5xl text-slate-200 mb-4" },
+            });
+            /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+            /** @type {__VLS_StyleScopedClasses['ph-flow-arrow']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-5xl']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-slate-200']} */ ;
+            /** @type {__VLS_StyleScopedClasses['mb-4']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.h3, __VLS_intrinsics.h3)({
+                ...{ class: "text-lg font-medium text-slate-500 mb-2" },
+            });
+            /** @type {__VLS_StyleScopedClasses['text-lg']} */ ;
+            /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-slate-500']} */ ;
+            /** @type {__VLS_StyleScopedClasses['mb-2']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                ...{ class: "text-slate-400 text-sm" },
+            });
+            /** @type {__VLS_StyleScopedClasses['text-slate-400']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+        }
+        else {
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "space-y-4" },
+            });
+            /** @type {__VLS_StyleScopedClasses['space-y-4']} */ ;
+            for (const [trace] of __VLS_vFor((__VLS_ctx.traceList))) {
+                __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                    key: (trace.trace_id),
+                    ...{ class: "card" },
+                });
+                /** @type {__VLS_StyleScopedClasses['card']} */ ;
+                __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                    ...{ onClick: (...[$event]) => {
+                            if (!!(!__VLS_ctx.authStore.isAuthenticated))
+                                return;
+                            if (!(__VLS_ctx.currentView === 'trace'))
+                                return;
+                            if (!!(__VLS_ctx.isLoadingTraces && !__VLS_ctx.traceList.length))
+                                return;
+                            if (!!(!__VLS_ctx.traceList.length))
+                                return;
+                            __VLS_ctx.toggleTraceExpand(trace.trace_id);
+                            // @ts-ignore
+                            [currentView, loadTraces, isLoadingTraces, isLoadingTraces, isLoadingTraces, traceList, traceList, traceList, toggleTraceExpand,];
+                        } },
+                    ...{ class: "flex items-center justify-between cursor-pointer" },
+                });
+                /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+                /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+                /** @type {__VLS_StyleScopedClasses['justify-between']} */ ;
+                /** @type {__VLS_StyleScopedClasses['cursor-pointer']} */ ;
+                __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                    ...{ class: "flex items-center space-x-3" },
+                });
+                /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+                /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+                /** @type {__VLS_StyleScopedClasses['space-x-3']} */ ;
+                __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                    ...{ class: "p-2 bg-indigo-50 text-indigo-600 rounded-lg" },
+                });
+                /** @type {__VLS_StyleScopedClasses['p-2']} */ ;
+                /** @type {__VLS_StyleScopedClasses['bg-indigo-50']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-indigo-600']} */ ;
+                /** @type {__VLS_StyleScopedClasses['rounded-lg']} */ ;
+                __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+                    ...{ class: "ph ph-flow-arrow text-lg" },
+                });
+                /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+                /** @type {__VLS_StyleScopedClasses['ph-flow-arrow']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-lg']} */ ;
+                __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({});
+                __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                    ...{ class: "text-sm font-semibold text-slate-800" },
+                });
+                /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+                /** @type {__VLS_StyleScopedClasses['font-semibold']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-slate-800']} */ ;
+                (trace.agent_name);
+                __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                    ...{ class: "text-xs text-slate-400 mt-0.5" },
+                });
+                /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-slate-400']} */ ;
+                /** @type {__VLS_StyleScopedClasses['mt-0.5']} */ ;
+                (trace.trace_id);
+                (trace.start_time);
+                __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                    ...{ class: "flex items-center space-x-3" },
+                });
+                /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+                /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+                /** @type {__VLS_StyleScopedClasses['space-x-3']} */ ;
+                __VLS_asFunctionalElement1(__VLS_intrinsics.span, __VLS_intrinsics.span)({
+                    ...{ class: "px-2 py-0.5 bg-slate-50 text-slate-600 text-xs rounded-full border border-slate-200" },
+                });
+                /** @type {__VLS_StyleScopedClasses['px-2']} */ ;
+                /** @type {__VLS_StyleScopedClasses['py-0.5']} */ ;
+                /** @type {__VLS_StyleScopedClasses['bg-slate-50']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-slate-600']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+                /** @type {__VLS_StyleScopedClasses['rounded-full']} */ ;
+                /** @type {__VLS_StyleScopedClasses['border']} */ ;
+                /** @type {__VLS_StyleScopedClasses['border-slate-200']} */ ;
+                (trace.duration_ms);
+                __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+                    ...{ class: (__VLS_ctx.expandedTraceId === trace.trace_id ? 'ph ph-caret-up' : 'ph ph-caret-down') },
+                    ...{ class: "text-slate-400" },
+                });
+                /** @type {__VLS_StyleScopedClasses['text-slate-400']} */ ;
+                if (__VLS_ctx.expandedTraceId === trace.trace_id && trace.steps) {
+                    __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                        ...{ class: "mt-4 pl-4 border-l-2 border-indigo-200 space-y-3" },
+                    });
+                    /** @type {__VLS_StyleScopedClasses['mt-4']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['pl-4']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['border-l-2']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['border-indigo-200']} */ ;
+                    /** @type {__VLS_StyleScopedClasses['space-y-3']} */ ;
+                    for (const [step, si] of __VLS_vFor((trace.steps))) {
+                        __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                            key: (si),
+                            ...{ class: "relative pl-4" },
+                        });
+                        /** @type {__VLS_StyleScopedClasses['relative']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['pl-4']} */ ;
+                        __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                            ...{ class: "absolute -left-[1.35rem] top-1 w-2.5 h-2.5 rounded-full border-2 border-indigo-400" },
+                            ...{ class: (step.step_type === 'observe' ? 'bg-blue-400' : step.step_type === 'think' ? 'bg-amber-400' : 'bg-green-400') },
+                        });
+                        /** @type {__VLS_StyleScopedClasses['absolute']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['-left-[1.35rem]']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['top-1']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['w-2.5']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['h-2.5']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['rounded-full']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['border-2']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['border-indigo-400']} */ ;
+                        __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                            ...{ class: "flex items-center space-x-2 mb-1" },
+                        });
+                        /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['space-x-2']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['mb-1']} */ ;
+                        __VLS_asFunctionalElement1(__VLS_intrinsics.span, __VLS_intrinsics.span)({
+                            ...{ class: "text-xs font-medium px-2 py-0.5 rounded" },
+                            ...{ class: (step.step_type === 'observe' ? 'bg-blue-50 text-blue-700' : step.step_type === 'think' ? 'bg-amber-50 text-amber-700' : 'bg-green-50 text-green-700') },
+                        });
+                        /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['px-2']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['py-0.5']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['rounded']} */ ;
+                        (step.step_type);
+                        if (step.tool_name) {
+                            __VLS_asFunctionalElement1(__VLS_intrinsics.span, __VLS_intrinsics.span)({
+                                ...{ class: "text-xs text-slate-500" },
+                            });
+                            /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+                            /** @type {__VLS_StyleScopedClasses['text-slate-500']} */ ;
+                            __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+                                ...{ class: "ph ph-wrench text-xs mr-0.5" },
+                            });
+                            /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+                            /** @type {__VLS_StyleScopedClasses['ph-wrench']} */ ;
+                            /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+                            /** @type {__VLS_StyleScopedClasses['mr-0.5']} */ ;
+                            (step.tool_name);
+                        }
+                        __VLS_asFunctionalElement1(__VLS_intrinsics.span, __VLS_intrinsics.span)({
+                            ...{ class: "text-xs text-slate-400" },
+                        });
+                        /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+                        /** @type {__VLS_StyleScopedClasses['text-slate-400']} */ ;
+                        (step.duration_ms);
+                        if (step.result_preview) {
+                            __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                                ...{ class: "text-xs text-slate-500 mt-1 bg-slate-50 p-2 rounded" },
+                            });
+                            /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+                            /** @type {__VLS_StyleScopedClasses['text-slate-500']} */ ;
+                            /** @type {__VLS_StyleScopedClasses['mt-1']} */ ;
+                            /** @type {__VLS_StyleScopedClasses['bg-slate-50']} */ ;
+                            /** @type {__VLS_StyleScopedClasses['p-2']} */ ;
+                            /** @type {__VLS_StyleScopedClasses['rounded']} */ ;
+                            (step.result_preview);
+                        }
+                        // @ts-ignore
+                        [expandedTraceId, expandedTraceId,];
+                    }
+                }
+                // @ts-ignore
+                [];
+            }
+        }
+    }
+    if (__VLS_ctx.currentView === 'deli-stats') {
+        __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+            ...{ class: "page-container animate-fade-in" },
+        });
+        /** @type {__VLS_StyleScopedClasses['page-container']} */ ;
+        /** @type {__VLS_StyleScopedClasses['animate-fade-in']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+            ...{ class: "flex justify-between items-center mb-6" },
+        });
+        /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+        /** @type {__VLS_StyleScopedClasses['justify-between']} */ ;
+        /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+        /** @type {__VLS_StyleScopedClasses['mb-6']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({});
+        __VLS_asFunctionalElement1(__VLS_intrinsics.h1, __VLS_intrinsics.h1)({
+            ...{ class: "text-2xl font-bold text-slate-800 flex items-center" },
+        });
+        /** @type {__VLS_StyleScopedClasses['text-2xl']} */ ;
+        /** @type {__VLS_StyleScopedClasses['font-bold']} */ ;
+        /** @type {__VLS_StyleScopedClasses['text-slate-800']} */ ;
+        /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+        /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+            ...{ class: "ph ph-chart-bar text-2xl text-indigo-600 mr-2" },
+        });
+        /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+        /** @type {__VLS_StyleScopedClasses['ph-chart-bar']} */ ;
+        /** @type {__VLS_StyleScopedClasses['text-2xl']} */ ;
+        /** @type {__VLS_StyleScopedClasses['text-indigo-600']} */ ;
+        /** @type {__VLS_StyleScopedClasses['mr-2']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+            ...{ class: "text-slate-500 mt-1" },
+        });
+        /** @type {__VLS_StyleScopedClasses['text-slate-500']} */ ;
+        /** @type {__VLS_StyleScopedClasses['mt-1']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.button, __VLS_intrinsics.button)({
+            ...{ onClick: (__VLS_ctx.loadDeliStats) },
+            disabled: (__VLS_ctx.isLoadingDeliStats),
+            ...{ class: "btn-primary text-sm" },
+        });
+        /** @type {__VLS_StyleScopedClasses['btn-primary']} */ ;
+        /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+        __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+            ...{ class: (__VLS_ctx.isLoadingDeliStats ? 'ph ph-spinner animate-spin' : 'ph ph-arrows-clockwise') },
+            ...{ class: "mr-1.5" },
+        });
+        /** @type {__VLS_StyleScopedClasses['mr-1.5']} */ ;
+        if (__VLS_ctx.isLoadingDeliStats && !__VLS_ctx.deliStats) {
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "card text-center py-16" },
+            });
+            /** @type {__VLS_StyleScopedClasses['card']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['py-16']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "spinner-lg mx-auto mb-5" },
+            });
+            /** @type {__VLS_StyleScopedClasses['spinner-lg']} */ ;
+            /** @type {__VLS_StyleScopedClasses['mx-auto']} */ ;
+            /** @type {__VLS_StyleScopedClasses['mb-5']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                ...{ class: "text-slate-500 text-sm" },
+            });
+            /** @type {__VLS_StyleScopedClasses['text-slate-500']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+        }
+        else if (__VLS_ctx.deliStats) {
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 mb-6" },
+            });
+            /** @type {__VLS_StyleScopedClasses['grid']} */ ;
+            /** @type {__VLS_StyleScopedClasses['grid-cols-1']} */ ;
+            /** @type {__VLS_StyleScopedClasses['sm:grid-cols-2']} */ ;
+            /** @type {__VLS_StyleScopedClasses['lg:grid-cols-4']} */ ;
+            /** @type {__VLS_StyleScopedClasses['gap-5']} */ ;
+            /** @type {__VLS_StyleScopedClasses['mb-6']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "card flex items-center space-x-4" },
+            });
+            /** @type {__VLS_StyleScopedClasses['card']} */ ;
+            /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+            /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['space-x-4']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "w-12 h-12 bg-blue-500 rounded-lg flex items-center justify-center text-white" },
+            });
+            /** @type {__VLS_StyleScopedClasses['w-12']} */ ;
+            /** @type {__VLS_StyleScopedClasses['h-12']} */ ;
+            /** @type {__VLS_StyleScopedClasses['bg-blue-500']} */ ;
+            /** @type {__VLS_StyleScopedClasses['rounded-lg']} */ ;
+            /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+            /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['justify-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-white']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+                ...{ class: "ph ph-phone-call text-xl" },
+            });
+            /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+            /** @type {__VLS_StyleScopedClasses['ph-phone-call']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-xl']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({});
+            __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                ...{ class: "text-xs text-slate-500" },
+            });
+            /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-slate-500']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                ...{ class: "text-xl font-bold text-slate-800" },
+            });
+            /** @type {__VLS_StyleScopedClasses['text-xl']} */ ;
+            /** @type {__VLS_StyleScopedClasses['font-bold']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-slate-800']} */ ;
+            (__VLS_ctx.deliStats.total_calls);
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "card flex items-center space-x-4" },
+            });
+            /** @type {__VLS_StyleScopedClasses['card']} */ ;
+            /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+            /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['space-x-4']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "w-12 h-12 bg-green-500 rounded-lg flex items-center justify-center text-white" },
+            });
+            /** @type {__VLS_StyleScopedClasses['w-12']} */ ;
+            /** @type {__VLS_StyleScopedClasses['h-12']} */ ;
+            /** @type {__VLS_StyleScopedClasses['bg-green-500']} */ ;
+            /** @type {__VLS_StyleScopedClasses['rounded-lg']} */ ;
+            /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+            /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['justify-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-white']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+                ...{ class: "ph ph-check-circle text-xl" },
+            });
+            /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+            /** @type {__VLS_StyleScopedClasses['ph-check-circle']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-xl']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({});
+            __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                ...{ class: "text-xs text-slate-500" },
+            });
+            /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-slate-500']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                ...{ class: "text-xl font-bold text-slate-800" },
+            });
+            /** @type {__VLS_StyleScopedClasses['text-xl']} */ ;
+            /** @type {__VLS_StyleScopedClasses['font-bold']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-slate-800']} */ ;
+            ((__VLS_ctx.deliStats.success_rate * 100).toFixed(1));
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "card flex items-center space-x-4" },
+            });
+            /** @type {__VLS_StyleScopedClasses['card']} */ ;
+            /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+            /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['space-x-4']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "w-12 h-12 bg-orange-500 rounded-lg flex items-center justify-center text-white" },
+            });
+            /** @type {__VLS_StyleScopedClasses['w-12']} */ ;
+            /** @type {__VLS_StyleScopedClasses['h-12']} */ ;
+            /** @type {__VLS_StyleScopedClasses['bg-orange-500']} */ ;
+            /** @type {__VLS_StyleScopedClasses['rounded-lg']} */ ;
+            /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+            /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['justify-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-white']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+                ...{ class: "ph ph-timer text-xl" },
+            });
+            /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+            /** @type {__VLS_StyleScopedClasses['ph-timer']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-xl']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({});
+            __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                ...{ class: "text-xs text-slate-500" },
+            });
+            /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-slate-500']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                ...{ class: "text-xl font-bold text-slate-800" },
+            });
+            /** @type {__VLS_StyleScopedClasses['text-xl']} */ ;
+            /** @type {__VLS_StyleScopedClasses['font-bold']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-slate-800']} */ ;
+            (__VLS_ctx.deliStats.avg_latency_ms);
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "card flex items-center space-x-4" },
+            });
+            /** @type {__VLS_StyleScopedClasses['card']} */ ;
+            /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+            /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['space-x-4']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "w-12 h-12 bg-purple-500 rounded-lg flex items-center justify-center text-white" },
+            });
+            /** @type {__VLS_StyleScopedClasses['w-12']} */ ;
+            /** @type {__VLS_StyleScopedClasses['h-12']} */ ;
+            /** @type {__VLS_StyleScopedClasses['bg-purple-500']} */ ;
+            /** @type {__VLS_StyleScopedClasses['rounded-lg']} */ ;
+            /** @type {__VLS_StyleScopedClasses['flex']} */ ;
+            /** @type {__VLS_StyleScopedClasses['items-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['justify-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-white']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+                ...{ class: "ph ph-lightning text-xl" },
+            });
+            /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+            /** @type {__VLS_StyleScopedClasses['ph-lightning']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-xl']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({});
+            __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                ...{ class: "text-xs text-slate-500" },
+            });
+            /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-slate-500']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                ...{ class: "text-xl font-bold text-slate-800" },
+            });
+            /** @type {__VLS_StyleScopedClasses['text-xl']} */ ;
+            /** @type {__VLS_StyleScopedClasses['font-bold']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-slate-800']} */ ;
+            (__VLS_ctx.deliStats.cache_total ? ((__VLS_ctx.deliStats.cache_hits / __VLS_ctx.deliStats.cache_total) * 100).toFixed(1) : '0');
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "card overflow-hidden !p-0" },
+            });
+            /** @type {__VLS_StyleScopedClasses['card']} */ ;
+            /** @type {__VLS_StyleScopedClasses['overflow-hidden']} */ ;
+            /** @type {__VLS_StyleScopedClasses['!p-0']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "bg-slate-50 p-4 border-b border-slate-100 font-medium text-slate-800 text-sm" },
+            });
+            /** @type {__VLS_StyleScopedClasses['bg-slate-50']} */ ;
+            /** @type {__VLS_StyleScopedClasses['p-4']} */ ;
+            /** @type {__VLS_StyleScopedClasses['border-b']} */ ;
+            /** @type {__VLS_StyleScopedClasses['border-slate-100']} */ ;
+            /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-slate-800']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "overflow-x-auto" },
+            });
+            /** @type {__VLS_StyleScopedClasses['overflow-x-auto']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.table, __VLS_intrinsics.table)({
+                ...{ class: "w-full text-sm" },
+            });
+            /** @type {__VLS_StyleScopedClasses['w-full']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.thead, __VLS_intrinsics.thead)({
+                ...{ class: "bg-slate-50 text-slate-600 text-xs" },
+            });
+            /** @type {__VLS_StyleScopedClasses['bg-slate-50']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-slate-600']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.tr, __VLS_intrinsics.tr)({});
+            __VLS_asFunctionalElement1(__VLS_intrinsics.th, __VLS_intrinsics.th)({
+                ...{ class: "px-4 py-3 text-left font-medium" },
+            });
+            /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+            /** @type {__VLS_StyleScopedClasses['py-3']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-left']} */ ;
+            /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.th, __VLS_intrinsics.th)({
+                ...{ class: "px-4 py-3 text-right font-medium" },
+            });
+            /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+            /** @type {__VLS_StyleScopedClasses['py-3']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-right']} */ ;
+            /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.th, __VLS_intrinsics.th)({
+                ...{ class: "px-4 py-3 text-right font-medium" },
+            });
+            /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+            /** @type {__VLS_StyleScopedClasses['py-3']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-right']} */ ;
+            /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.th, __VLS_intrinsics.th)({
+                ...{ class: "px-4 py-3 text-right font-medium" },
+            });
+            /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+            /** @type {__VLS_StyleScopedClasses['py-3']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-right']} */ ;
+            /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.th, __VLS_intrinsics.th)({
+                ...{ class: "px-4 py-3 text-right font-medium" },
+            });
+            /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+            /** @type {__VLS_StyleScopedClasses['py-3']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-right']} */ ;
+            /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.th, __VLS_intrinsics.th)({
+                ...{ class: "px-4 py-3 text-right font-medium" },
+            });
+            /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+            /** @type {__VLS_StyleScopedClasses['py-3']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-right']} */ ;
+            /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.tbody, __VLS_intrinsics.tbody)({
+                ...{ class: "divide-y divide-slate-100" },
+            });
+            /** @type {__VLS_StyleScopedClasses['divide-y']} */ ;
+            /** @type {__VLS_StyleScopedClasses['divide-slate-100']} */ ;
+            for (const [tool, name] of __VLS_vFor((__VLS_ctx.deliStats.tools))) {
+                __VLS_asFunctionalElement1(__VLS_intrinsics.tr, __VLS_intrinsics.tr)({
+                    key: (name),
+                    ...{ class: "hover:bg-slate-50" },
+                });
+                /** @type {__VLS_StyleScopedClasses['hover:bg-slate-50']} */ ;
+                __VLS_asFunctionalElement1(__VLS_intrinsics.td, __VLS_intrinsics.td)({
+                    ...{ class: "px-4 py-3 font-medium text-slate-800" },
+                });
+                /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+                /** @type {__VLS_StyleScopedClasses['py-3']} */ ;
+                /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-slate-800']} */ ;
+                (name);
+                __VLS_asFunctionalElement1(__VLS_intrinsics.td, __VLS_intrinsics.td)({
+                    ...{ class: "px-4 py-3 text-right text-slate-600" },
+                });
+                /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+                /** @type {__VLS_StyleScopedClasses['py-3']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-right']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-slate-600']} */ ;
+                (tool.calls);
+                __VLS_asFunctionalElement1(__VLS_intrinsics.td, __VLS_intrinsics.td)({
+                    ...{ class: "px-4 py-3 text-right text-slate-600" },
+                });
+                /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+                /** @type {__VLS_StyleScopedClasses['py-3']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-right']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-slate-600']} */ ;
+                (tool.successes);
+                __VLS_asFunctionalElement1(__VLS_intrinsics.td, __VLS_intrinsics.td)({
+                    ...{ class: "px-4 py-3 text-right" },
+                });
+                /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+                /** @type {__VLS_StyleScopedClasses['py-3']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-right']} */ ;
+                __VLS_asFunctionalElement1(__VLS_intrinsics.span, __VLS_intrinsics.span)({
+                    ...{ class: (tool.calls ? (tool.successes / tool.calls >= 0.9 ? 'text-green-600' : tool.successes / tool.calls >= 0.7 ? 'text-amber-600' : 'text-red-600') : 'text-slate-400') },
+                    ...{ class: "font-medium" },
+                });
+                /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+                (tool.calls ? ((tool.successes / tool.calls) * 100).toFixed(1) + '%' : '-');
+                __VLS_asFunctionalElement1(__VLS_intrinsics.td, __VLS_intrinsics.td)({
+                    ...{ class: "px-4 py-3 text-right text-slate-600" },
+                });
+                /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+                /** @type {__VLS_StyleScopedClasses['py-3']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-right']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-slate-600']} */ ;
+                (tool.avg_latency_ms);
+                __VLS_asFunctionalElement1(__VLS_intrinsics.td, __VLS_intrinsics.td)({
+                    ...{ class: "px-4 py-3 text-right text-slate-400 text-xs" },
+                });
+                /** @type {__VLS_StyleScopedClasses['px-4']} */ ;
+                /** @type {__VLS_StyleScopedClasses['py-3']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-right']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-slate-400']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+                (tool.last_call_time || '-');
+                // @ts-ignore
+                [currentView, loadDeliStats, isLoadingDeliStats, isLoadingDeliStats, isLoadingDeliStats, deliStats, deliStats, deliStats, deliStats, deliStats, deliStats, deliStats, deliStats, deliStats,];
+            }
+            if (!__VLS_ctx.deliStats.tools || !Object.keys(__VLS_ctx.deliStats.tools).length) {
+                __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                    ...{ class: "text-center py-10 text-slate-400" },
+                });
+                /** @type {__VLS_StyleScopedClasses['text-center']} */ ;
+                /** @type {__VLS_StyleScopedClasses['py-10']} */ ;
+                /** @type {__VLS_StyleScopedClasses['text-slate-400']} */ ;
+                __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                    ...{ class: "text-sm" },
+                });
+                /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+            }
+        }
+        else {
+            __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
+                ...{ class: "card text-center py-16" },
+            });
+            /** @type {__VLS_StyleScopedClasses['card']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-center']} */ ;
+            /** @type {__VLS_StyleScopedClasses['py-16']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+                ...{ class: "ph ph-chart-bar text-5xl text-slate-200 mb-4" },
+            });
+            /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+            /** @type {__VLS_StyleScopedClasses['ph-chart-bar']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-5xl']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-slate-200']} */ ;
+            /** @type {__VLS_StyleScopedClasses['mb-4']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.h3, __VLS_intrinsics.h3)({
+                ...{ class: "text-lg font-medium text-slate-500 mb-2" },
+            });
+            /** @type {__VLS_StyleScopedClasses['text-lg']} */ ;
+            /** @type {__VLS_StyleScopedClasses['font-medium']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-slate-500']} */ ;
+            /** @type {__VLS_StyleScopedClasses['mb-2']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                ...{ class: "text-slate-400 text-sm" },
+            });
+            /** @type {__VLS_StyleScopedClasses['text-slate-400']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.button, __VLS_intrinsics.button)({
+                ...{ onClick: (__VLS_ctx.loadDeliStats) },
+                ...{ class: "btn-primary text-sm mt-4" },
+            });
+            /** @type {__VLS_StyleScopedClasses['btn-primary']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-sm']} */ ;
+            /** @type {__VLS_StyleScopedClasses['mt-4']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+                ...{ class: "ph ph-arrows-clockwise mr-1.5" },
+            });
+            /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+            /** @type {__VLS_StyleScopedClasses['ph-arrows-clockwise']} */ ;
+            /** @type {__VLS_StyleScopedClasses['mr-1.5']} */ ;
         }
     }
     if (__VLS_ctx.currentView === 'account') {
@@ -12175,7 +13178,7 @@ else {
             (p.name);
             (p.has_env_key ? ' (已预置)' : '');
             // @ts-ignore
-            [authStore, authStore, authStore, authStore, authStore, currentView, apiKeyConfigured, onProviderChange, selectedProvider, providers,];
+            [authStore, authStore, authStore, authStore, authStore, currentView, apiKeyConfigured, loadDeliStats, deliStats, deliStats, onProviderChange, selectedProvider, providers,];
         }
         __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({});
         __VLS_asFunctionalElement1(__VLS_intrinsics.label, __VLS_intrinsics.label)({
@@ -12208,7 +13211,7 @@ else {
         /** @type {__VLS_StyleScopedClasses['relative']} */ ;
         __VLS_asFunctionalElement1(__VLS_intrinsics.input)({
             type: (__VLS_ctx.showApiKey ? 'text' : 'password'),
-            placeholder: (__VLS_ctx.currentKeyHint),
+            placeholder: (__VLS_ctx.apiKeyPlaceholder),
             ...{ class: "form-input text-sm font-mono !pr-10" },
             ...{ class: ({ '!border-red-300': __VLS_ctx.llmApiKey && !__VLS_ctx.validateKeyFormat(__VLS_ctx.llmApiKey) }) },
         });
@@ -12226,7 +13229,7 @@ else {
                         return;
                     __VLS_ctx.showApiKey = !__VLS_ctx.showApiKey;
                     // @ts-ignore
-                    [showApiKey, showApiKey, showApiKey, currentKeyHint, llmApiKey, llmApiKey, llmApiKey, validateKeyFormat,];
+                    [showApiKey, showApiKey, showApiKey, apiKeyPlaceholder, llmApiKey, llmApiKey, llmApiKey, validateKeyFormat,];
                 } },
             type: "button",
             ...{ class: "absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600" },
@@ -12251,7 +13254,22 @@ else {
             /** @type {__VLS_StyleScopedClasses['mt-1']} */ ;
             (__VLS_ctx.currentKeyHint);
         }
-        if (__VLS_ctx.currentProviderHasEnvKey && !__VLS_ctx.llmApiKey) {
+        if (__VLS_ctx.apiKeyMasked && !__VLS_ctx.llmApiKey) {
+            __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
+                ...{ class: "text-slate-400 text-xs mt-1" },
+            });
+            /** @type {__VLS_StyleScopedClasses['text-slate-400']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+            /** @type {__VLS_StyleScopedClasses['mt-1']} */ ;
+            __VLS_asFunctionalElement1(__VLS_intrinsics.i, __VLS_intrinsics.i)({
+                ...{ class: "ph ph-lock-key text-xs mr-1" },
+            });
+            /** @type {__VLS_StyleScopedClasses['ph']} */ ;
+            /** @type {__VLS_StyleScopedClasses['ph-lock-key']} */ ;
+            /** @type {__VLS_StyleScopedClasses['text-xs']} */ ;
+            /** @type {__VLS_StyleScopedClasses['mr-1']} */ ;
+        }
+        else if (__VLS_ctx.currentProviderHasEnvKey && !__VLS_ctx.llmApiKey) {
             __VLS_asFunctionalElement1(__VLS_intrinsics.p, __VLS_intrinsics.p)({
                 ...{ class: "text-slate-400 text-xs mt-1" },
             });
@@ -12275,7 +13293,7 @@ else {
         /** @type {__VLS_StyleScopedClasses['pt-1']} */ ;
         __VLS_asFunctionalElement1(__VLS_intrinsics.button, __VLS_intrinsics.button)({
             ...{ onClick: (__VLS_ctx.handleValidateApiKey) },
-            disabled: (__VLS_ctx.isValidatingKey || (!__VLS_ctx.llmApiKey && !__VLS_ctx.currentProviderHasEnvKey)),
+            disabled: (__VLS_ctx.isValidatingKey || (!__VLS_ctx.llmApiKey && !__VLS_ctx.apiKeyMasked && !__VLS_ctx.currentProviderHasEnvKey)),
             ...{ class: "btn-outline text-sm" },
         });
         /** @type {__VLS_StyleScopedClasses['btn-outline']} */ ;
@@ -12349,6 +13367,6 @@ if (__VLS_ctx.toastMessage) {
     (__VLS_ctx.toastMessage);
 }
 // @ts-ignore
-[showApiKey, currentKeyHint, llmApiKey, llmApiKey, llmApiKey, llmApiKey, validateKeyFormat, currentProviderHasEnvKey, currentProviderHasEnvKey, handleValidateApiKey, isValidatingKey, isValidatingKey, isValidatingKey, handleSaveConfig, isSavingConfig, isSavingConfig, isSavingConfig, apiKeyValidation, apiKeyValidation, apiKeyValidation, handleLogout, toastMessage, toastMessage, toastType, toastType, toastType,];
+[showApiKey, llmApiKey, llmApiKey, llmApiKey, llmApiKey, llmApiKey, validateKeyFormat, currentKeyHint, apiKeyMasked, apiKeyMasked, currentProviderHasEnvKey, currentProviderHasEnvKey, handleValidateApiKey, isValidatingKey, isValidatingKey, isValidatingKey, handleSaveConfig, isSavingConfig, isSavingConfig, isSavingConfig, apiKeyValidation, apiKeyValidation, apiKeyValidation, handleLogout, toastMessage, toastMessage, toastType, toastType, toastType,];
 const __VLS_export = (await import('vue')).defineComponent({});
 export default {};

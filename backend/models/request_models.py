@@ -13,8 +13,8 @@ class RegisterRequest(BaseModel):
     password: str
 
 
-class PasswordResetRequest(BaseModel):
-    email: str
+class ChangePasswordRequest(BaseModel):
+    current_password: str
     new_password: str
 
 
@@ -26,6 +26,8 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     message: str
     session_id: str
+    # 已废弃：服务端改为以落库会话为准（客户端历史不可信、且与摘要重复）。
+    # 字段保留仅为向后兼容，服务端忽略其内容。
     history: List[ChatMessage] = []
 
 
@@ -95,4 +97,3 @@ class AccountConfigRequest(BaseModel):
     provider: str = "dashscope"
     llm_api_key: str = ""
     model_name: str = ""
-    email: Optional[str] = ""

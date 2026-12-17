@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from typing import Optional
 
 from models.request_models import (
@@ -30,6 +30,7 @@ from agents.contract_draft_agent import (
     search_relevant_laws,
 )
 from database import execute_query
+from routers.deps import require_user_id
 
 router = APIRouter(prefix="/api/contract-draft", tags=["合同智能起草"])
 
@@ -43,11 +44,11 @@ async def get_categories():
 
 
 @router.get("/templates/{template_id}", response_model=ContractTemplateResponse)
-async def get_template_detail(template_id: str):
+async def get_template_detail(template_id: str, user_id: str = Depends(require_user_id)):
     template = get_template_by_id(template_id)
     if template:
         return ContractTemplateResponse(**template_to_dict(template))
-    if template_id in _user_templates_db:
+    if template_id in _user_templates_db and _user_templates_db[template_id].get("user_id") == user_id:
         t = _user_templates_db[template_id]
         return ContractTemplateResponse(
             id=t["id"],
@@ -64,7 +65,11 @@ async def get_template_detail(template_id: str):
 
 
 @router.get("/templates", response_model=CategoryListResponse)
-async def get_templates_by_category(category_id: Optional[str] = None, subcategory_id: Optional[str] = None):
+async def get_templates_by_category(
+    category_id: Optional[str] = None,
+    subcategory_id: Optional[str] = None,
+    user_id: str = Depends(require_user_id),
+):
     if subcategory_id:
         templates = get_templates_by_subcategory(subcategory_id)
         result = []
@@ -108,7 +113,11 @@ async def get_templates_by_category(category_id: Optional[str] = None, subcatego
 
 
 @router.get("/search", response_model=UserTemplateListResponse)
-async def search_contract_templates(keyword: str = "", category_id: str = ""):
+async def search_contract_templates(
+    keyword: str = "",
+    category_id: str = "",
+    user_id: str = Depends(require_user_id),
+):
     results = []
     if keyword:
         templates = search_templates(keyword)
@@ -136,17 +145,19 @@ async def search_contract_templates(keyword: str = "", category_id: str = ""):
             "updated_at": "",
         })
 
-    user_templates = await _get_user_templates(keyword, category_id)
+    user_templates = await _get_user_templates(keyword, category_id, user_id)
     results.extend(user_templates)
 
     return UserTemplateListResponse(templates=results, total=len(results))
 
 
 @router.post("/outline", response_model=ContractOutlineResponse, responses={400: {"model": ErrorResponse}})
-async def create_contract_outline(req: ContractOutlineRequest):
+async def create_contract_outline(req: ContractOutlineRequest, user_id: str = Depends(require_user_id)):
     template = get_template_by_id(req.template_id)
     if not template and req.template_id in _user_templates_db:
         ut = _user_templates_db[req.template_id]
+        if ut.get("user_id") != user_id:
+            raise HTTPException(status_code=404, detail={"code": 404, "message": "模板不存在"})
         sections = ut.get("outline_sections", [])
         fallback_sections = "\n".join(
             f"{'一二三四五六七八九十'[i]}、{s}" for i, s in enumerate(sections) if s
@@ -176,10 +187,12 @@ async def create_contract_outline(req: ContractOutlineRequest):
 
 
 @router.post("/generate", response_model=ContractGenerateResponse, responses={400: {"model": ErrorResponse}})
-async def create_contract(req: ContractGenerateRequest):
+async def create_contract(req: ContractGenerateRequest, user_id: str = Depends(require_user_id)):
     template = get_template_by_id(req.template_id)
-    if not template and req.template_id not in _user_templates_db:
-        raise HTTPException(status_code=400, detail={"code": 400, "message": "模板不存在"})
+    if not template:
+        custom = _user_templates_db.get(req.template_id)
+        if not custom or custom.get("user_id") != user_id:
+            raise HTTPException(status_code=400, detail={"code": 400, "message": "模板不存在"})
 
     template_name = template.name if template else _user_templates_db[req.template_id].get("name", "")
 
@@ -203,9 +216,11 @@ async def create_contract(req: ContractGenerateRequest):
     )
 
 
-async def _get_user_templates(keyword: str = "", category_id: str = "") -> list:
+async def _get_user_templates(keyword: str = "", category_id: str = "", user_id: str = "") -> list:
     results = []
     for tid, t in _user_templates_db.items():
+        if t.get("user_id") != user_id:
+            continue
         if keyword and keyword.lower() not in t["name"].lower():
             continue
         if category_id and t.get("category_id") != category_id:
@@ -215,13 +230,17 @@ async def _get_user_templates(keyword: str = "", category_id: str = "") -> list:
 
 
 @router.get("/user-templates", response_model=UserTemplateListResponse)
-async def list_user_templates(keyword: str = "", category_id: str = ""):
-    results = await _get_user_templates(keyword, category_id)
+async def list_user_templates(
+    keyword: str = "",
+    category_id: str = "",
+    user_id: str = Depends(require_user_id),
+):
+    results = await _get_user_templates(keyword, category_id, user_id)
     return UserTemplateListResponse(templates=results, total=len(results))
 
 
 @router.post("/user-templates", response_model=UserTemplateResponse)
-async def create_user_template(req: UserTemplateCreateRequest):
+async def create_user_template(req: UserTemplateCreateRequest, user_id: str = Depends(require_user_id)):
     import uuid
     from datetime import datetime
     template_id = f"user_{uuid.uuid4().hex[:8]}"
@@ -239,16 +258,21 @@ async def create_user_template(req: UserTemplateCreateRequest):
         "is_system": False,
         "created_at": now,
         "updated_at": now,
+        "user_id": user_id,
     }
     _user_templates_db[template_id] = template
     return UserTemplateResponse(**template)
 
 
 @router.put("/user-templates/{template_id}", response_model=UserTemplateResponse)
-async def update_user_template(template_id: str, req: UserTemplateUpdateRequest):
-    if template_id not in _user_templates_db:
+async def update_user_template(
+    template_id: str,
+    req: UserTemplateUpdateRequest,
+    user_id: str = Depends(require_user_id),
+):
+    template = _user_templates_db.get(template_id)
+    if not template or template.get("user_id") != user_id:
         raise HTTPException(status_code=404, detail={"code": 404, "message": "模板不存在"})
-    template = _user_templates_db[template_id]
     update_data = req.model_dump(exclude_unset=True)
     for k, v in update_data.items():
         if v is not None:
@@ -259,8 +283,9 @@ async def update_user_template(template_id: str, req: UserTemplateUpdateRequest)
 
 
 @router.delete("/user-templates/{template_id}")
-async def delete_user_template(template_id: str):
-    if template_id not in _user_templates_db:
+async def delete_user_template(template_id: str, user_id: str = Depends(require_user_id)):
+    template = _user_templates_db.get(template_id)
+    if not template or template.get("user_id") != user_id:
         raise HTTPException(status_code=404, detail={"code": 404, "message": "模板不存在"})
     del _user_templates_db[template_id]
     return {"message": "模板已删除"}

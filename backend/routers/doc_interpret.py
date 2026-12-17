@@ -1,6 +1,6 @@
 import uuid
 import time
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException
+from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, File
 from typing import Optional
 
 from agents.doc_interpret_agent import interpret_document
@@ -13,6 +13,7 @@ from models.response_models import (
 )
 from tools.ocr_extractor import validate_file, extract_text_from_file
 from tools.law_parser import clean_contract_text
+from routers.deps import require_user_id
 
 router = APIRouter(prefix="/api/doc-interpret", tags=["法律文书智能解读"])
 
@@ -27,6 +28,7 @@ _interpret_history_db: dict[str, dict] = []
 async def interpret_document_api(
     file: Optional[UploadFile] = File(None),
     text: Optional[str] = Form(None),
+    user_id: str = Depends(require_user_id),
 ):
     doc_text = ""
 
@@ -83,15 +85,18 @@ async def interpret_document_api(
         "difficulty_level": result.get("difficulty_level", "moderate"),
         "interpretation_score": result.get("interpretation_score", 70),
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "user_id": user_id,
     })
 
     return DocInterpretResponse(**result)
 
 
 @router.get("/history", response_model=InterpretHistoryListResponse)
-async def get_interpret_history():
+async def get_interpret_history(user_id: str = Depends(require_user_id)):
     records = []
     for record in _interpret_history_db:
+        if record.get("user_id") != user_id:
+            continue
         records.append(
             InterpretHistoryItem(
                 id=record["id"],
@@ -113,10 +118,10 @@ async def get_interpret_history():
     response_model=InterpretHistoryDetailResponse,
     responses={404: {"model": ErrorResponse}},
 )
-async def get_interpret_detail(record_id: str):
+async def get_interpret_detail(record_id: str, user_id: str = Depends(require_user_id)):
     record = None
     for r in _interpret_history_db:
-        if r["id"] == record_id:
+        if r["id"] == record_id and r.get("user_id") == user_id:
             record = r
             break
 
@@ -133,9 +138,9 @@ async def get_interpret_detail(record_id: str):
     "/history/{record_id}",
     responses={404: {"model": ErrorResponse}},
 )
-async def delete_interpret_record(record_id: str):
+async def delete_interpret_record(record_id: str, user_id: str = Depends(require_user_id)):
     for i, r in enumerate(_interpret_history_db):
-        if r["id"] == record_id:
+        if r["id"] == record_id and r.get("user_id") == user_id:
             _interpret_history_db.pop(i)
             return {"message": "删除成功"}
 

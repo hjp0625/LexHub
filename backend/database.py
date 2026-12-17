@@ -55,12 +55,25 @@ async def init_db():
                         plan VARCHAR(50) DEFAULT '免费版',
                         api_key VARCHAR(500) DEFAULT '',
                         model_name VARCHAR(100) DEFAULT '',
+                        llm_provider VARCHAR(50) DEFAULT '',
                         is_active TINYINT(1) DEFAULT 1,
+                        token_version INT NOT NULL DEFAULT 0,
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                         INDEX idx_email (email)
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
                 """)
+                # 老库升级：llm_provider 用于把用户配置绑定到厂商，防止跨厂商串用 Key。
+                await cur.execute("SHOW COLUMNS FROM users LIKE 'llm_provider'")
+                if not await cur.fetchone():
+                    await cur.execute(
+                        "ALTER TABLE users ADD COLUMN llm_provider VARCHAR(50) DEFAULT '' AFTER model_name"
+                    )
+                await cur.execute("SHOW COLUMNS FROM users LIKE 'token_version'")
+                if not await cur.fetchone():
+                    await cur.execute(
+                        "ALTER TABLE users ADD COLUMN token_version INT NOT NULL DEFAULT 0 AFTER is_active"
+                    )
         print("[DB] MySQL 数据库初始化成功")
     except Exception as e:
         print(f"[DB] MySQL 连接失败，将使用内存模式: {e}")

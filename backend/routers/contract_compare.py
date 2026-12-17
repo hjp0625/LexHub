@@ -1,6 +1,6 @@
 import uuid
 import time
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from agents.contract_compare_agent import compare_contracts
 from models.response_models import (
@@ -12,6 +12,7 @@ from models.response_models import (
 )
 from tools.ocr_extractor import validate_file, extract_text_from_file
 from tools.law_parser import clean_contract_text
+from routers.deps import require_user_id
 
 router = APIRouter(prefix="/api/contract-compare", tags=["合同对比"])
 
@@ -26,6 +27,7 @@ _compare_history_db: dict[str, dict] = {}
 async def contract_compare(
     original_file: UploadFile = File(...),
     revised_file: UploadFile = File(...),
+    user_id: str = Depends(require_user_id),
 ):
     original_content = await original_file.read()
     revised_content = await revised_file.read()
@@ -90,15 +92,18 @@ async def contract_compare(
         "diff_items": result.get("diff_items", []),
         "summary": result.get("summary", {}),
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "user_id": user_id,
     }
 
     return ContractCompareResponse(**result)
 
 
 @router.get("/history", response_model=CompareHistoryListResponse)
-async def get_compare_history():
+async def get_compare_history(user_id: str = Depends(require_user_id)):
     records = []
     for record in _compare_history_db.values():
+        if record.get("user_id") != user_id:
+            continue
         summary = record.get("summary", {})
         records.append(
             CompareHistoryItem(
@@ -120,9 +125,9 @@ async def get_compare_history():
     response_model=CompareHistoryDetailResponse,
     responses={404: {"model": ErrorResponse}},
 )
-async def get_compare_detail(record_id: str):
+async def get_compare_detail(record_id: str, user_id: str = Depends(require_user_id)):
     record = _compare_history_db.get(record_id)
-    if not record:
+    if not record or record.get("user_id") != user_id:
         raise HTTPException(
             status_code=404,
             detail={"code": 404, "message": "记录不存在", "detail": "未找到该对比记录"},
@@ -135,8 +140,9 @@ async def get_compare_detail(record_id: str):
     "/history/{record_id}",
     responses={404: {"model": ErrorResponse}},
 )
-async def delete_compare_record(record_id: str):
-    if record_id not in _compare_history_db:
+async def delete_compare_record(record_id: str, user_id: str = Depends(require_user_id)):
+    record = _compare_history_db.get(record_id)
+    if not record or record.get("user_id") != user_id:
         raise HTTPException(
             status_code=404,
             detail={"code": 404, "message": "记录不存在", "detail": "未找到该对比记录"},

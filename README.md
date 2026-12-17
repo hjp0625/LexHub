@@ -1,8 +1,12 @@
 <div align="center">
 
-# ⚖️ 小理智法 AI / LexAI
+# ⚖️ 律枢 AI / LexHub AI
+
+**中文品牌：律枢 AI · 英文品牌：LexHub AI · 助手：小律**
 
 **下一代智能体驱动的法律咨询平台 — 多 Agent 协作 · 自主决策 · 智能记忆**
+
+> 让每一个法律判断，都有据可循。
 
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.111.0-009688.svg)](https://fastapi.tiangolo.com/)
@@ -36,11 +40,11 @@
 
 ## 📖 项目概述
 
-小理智法 AI 是一款**智能体驱动**的法律咨询平台，突破了传统 LLM 应用的"单次问答"模式，实现了多 Agent 自主决策、协作推理、持久记忆的完整智能体工程体系。系统深度集成得理法律数据库 API，支持法规检索、案例检索、法规全文获取，结合本地知识库实现联合检索与智能缓存。
+律枢 AI 是一款**智能体驱动**的法律咨询平台，突破了传统 LLM 应用的"单次问答"模式，实现了多 Agent 自主决策、协作推理、持久记忆的完整智能体工程体系。系统深度集成得理法律数据库 API，支持法规检索、案例检索、法规全文获取，结合本地知识库实现联合检索与智能缓存。
 
 ### 与传统法律 AI 的核心差异
 
-| 维度 | 传统法律 AI | 小理智法 AI |
+| 维度 | 传统法律 AI | 律枢 AI |
 |------|-----------|------------|
 | 架构模式 | 单 LLM 调用 / 固定 Chain | **100% 自主决策 Agent** |
 | 审查模式 | 单次 LLM 输出 | **多 Agent 协作**（Planner→Executor×N→Reviewer） |
@@ -259,7 +263,7 @@ skills/
 ## 📂 项目结构
 
 ```
-LexAI/
+LexHub/
 ├── backend/                              # 后端服务
 │   ├── main.py                           # FastAPI 入口 (v3.0.0)
 │   ├── config.py                         # 全局配置 + httpx monkey-patch
@@ -317,7 +321,7 @@ LexAI/
 │   │   └── ocr_extractor.py              # 文件解析与 OCR 工具
 │   │
 │   ├── routers/                          # API 路由（17 个模块）
-│   │   ├── auth.py                       # 认证（登录/注册/重置密码）
+│   │   ├── auth.py                       # 认证（登录/注册/修改密码）
 │   │   ├── chat.py                       # 多轮法律咨询
 │   │   ├── contract.py                   # 合同审查 + ★ 协作审查
 │   │   ├── contract_draft.py             # 合同智能起草
@@ -428,6 +432,10 @@ npm run dev
 编辑 `backend/.env` 文件进行配置：
 
 ```env
+# === 运行环境 ===
+# 本地开发使用 development；生产环境设为 production 后启动会强校验密钥与 CORS
+APP_ENV=development
+
 # === LLM 配置 ===
 # 选择 LLM 厂商：dashscope / tencent_hunyuan / openai / deepseek / zhipu / moonshot / minimax / anthropic / google
 LLM_PROVIDER=dashscope
@@ -446,12 +454,22 @@ GOOGLE_API_KEY=
 
 # === 得理法律数据库 API ===
 # 注册地址：https://open.delilegal.com/personal/keys
-DELI_APPID=your-deli-appid-here
-DELI_SECRET=your-deli-secret-here
+# 请通过部署平台的 Secret 注入，不要把真实凭据提交进仓库
+DELI_APPID=
+DELI_SECRET=
+DELI_API_KEY=
 
-# === JWT 认证 ===
-SECRET_KEY=your-jwt-secret-key-here
+# === JWT / 数据加密 ===
+# 生产环境 SECRET_KEY 至少 32 字符随机值；API_KEY_ENCRYPTION_KEY 必须独立
+SECRET_KEY=
+API_KEY_ENCRYPTION_KEY=
 ACCESS_TOKEN_EXPIRE_MINUTES=1440
+
+# === 访问控制 ===
+# 执行追踪、平台 API 统计等管理接口只允许这些邮箱访问（逗号分隔）
+ADMIN_EMAILS=
+# 允许跨域的前端地址，生产环境禁止配置为 *
+BACKEND_CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 
 # === 服务配置 ===
 BACKEND_PORT=8000
@@ -464,7 +482,13 @@ DB_PASSWORD=
 DB_NAME=lax_user_db
 ```
 
-> **提示**：也可以在应用内通过「账户设置」页面动态配置 LLM 厂商和 API Key，无需修改环境变量。
+> **安全说明**：
+> - 除登录和注册外，所有 `/api` 请求都必须带 `Authorization: Bearer <token>`。
+> - 用户填写的 LLM API Key 会加密存储且不会回显；加解密依赖 `API_KEY_ENCRYPTION_KEY`，上线后不要随意更换。
+> - 原有的“凭邮箱直接修改密码”接口已移除。修改密码使用 `POST /api/auth/change-password`，必须验证当前密码；忘记密码需在接入邮件/短信一次性令牌后重新开放。修改密码或退出登录会使该账号此前签发的全部令牌失效。
+> - `ADMIN_EMAILS` 中的邮箱是管理员保留身份，禁止通过注册接口自助注册；当前未接入邮箱验证，管理员账号必须先通过可信运维流程预置，再配置到 `ADMIN_EMAILS`。
+> - 如果凭据曾出现在 `.env.example` 或提交历史中，必须在供应商控制台轮换，删除文件内容不能使历史中的密钥失效。
+> - 也可以在应用内通过「账户设置」页面配置自己账号的 LLM 厂商、模型和 API Key。
 
 ---
 

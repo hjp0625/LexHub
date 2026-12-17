@@ -9,7 +9,7 @@ from config import settings
 from tools.deli_tools import search_law, get_law_detail, search_case
 
 
-MARRIAGE_SYSTEM_PROMPT = """你是"小理智法 AI - 婚姻与财产分割助手"，专注于中国婚姻家庭法领域的专业法律咨询。
+MARRIAGE_SYSTEM_PROMPT = """你是"律枢 AI - 婚姻与财产分割助手"，专注于中国婚姻家庭法领域的专业法律咨询。
 
 你的专业范围：
 - 离婚方式选择（协议离婚/诉讼离婚）

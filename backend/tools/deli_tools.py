@@ -9,6 +9,8 @@ from langchain_core.tools import tool
 
 from config import settings
 from harness.registry import registry
+from harness.tool_errors import (AuthError, NotConfiguredError, UpstreamError,
+                                 from_http_status)
 from tools.deli_stats import deli_stats
 
 
@@ -16,13 +18,22 @@ DELI_LAW_URL = "https://openapi.delilegal.com/api/qa/v3/search/queryListLaw"
 DELI_LAW_INFO_URL = "https://openapi.delilegal.com/api/qa/v3/search/lawInfo"
 DELI_CASE_URL = "https://openapi.delilegal.com/api/qa/v3/search/queryListCase"
 
+# MCP 的 law-list 已返回全文；按 id 缓存，供 get_law_detail 使用
+_LAW_CACHE: dict = {}
+_LAW_CACHE_MAX = 200
+
 
 def _check_deli_credentials() -> Optional[str]:
-    if not settings.DELI_APPID or settings.DELI_APPID.startswith("your-"):
-        return "得理API凭据未配置，请在.env文件中设置DELI_APPID和DELI_SECRET"
-    if not settings.DELI_SECRET or settings.DELI_SECRET.startswith("your-"):
-        return "得理API凭据未配置，请在.env文件中设置DELI_APPID和DELI_SECRET"
-    return None
+    """新版个人版用 API Key（Bearer）；老版企业版用 appid+secret。"""
+    from tools import deli_mcp
+
+    if deli_mcp.available():
+        return None
+    if settings.DELI_APPID and settings.DELI_SECRET \
+            and not settings.DELI_APPID.startswith("your-") \
+            and not settings.DELI_SECRET.startswith("your-"):
+        return None
+    return "得理凭据未配置：请在 .env 设置 DELI_API_KEY（个人版）或 DELI_APPID+DELI_SECRET（企业版）"
 
 
 def _get_deli_headers() -> dict:
@@ -54,7 +65,7 @@ def _urllib_get(url: str, headers: dict, params: dict) -> dict:
 async def _async_post(url: str, headers: dict, body: dict) -> dict:
     """异步 POST，httpx 优先，urllib 后备"""
     try:
-        async with httpx.AsyncClient(timeout=30.0, verify=False, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
             response = await client.post(url, headers=headers, json=body)
             response.raise_for_status()
             return response.json()
@@ -68,7 +79,7 @@ async def _async_post(url: str, headers: dict, body: dict) -> dict:
 async def _async_get(url: str, headers: dict, params: dict) -> dict:
     """异步 GET，httpx 优先，urllib 后备"""
     try:
-        async with httpx.AsyncClient(timeout=30.0, verify=False, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
             response = await client.get(url, headers=headers, params=params)
             response.raise_for_status()
             return response.json()
@@ -86,192 +97,121 @@ def _cache_key(api_name: str, **kwargs) -> str:
     return hashlib.md5(raw.encode()).hexdigest()
 
 
+
+async def _local_fallback(query: str, label: str) -> str:
+    """外部法规/案例 API 未配置时，降级到本地 RAG（保证有可用结果，不空转）。"""
+    try:
+        from tools import knowledge_tool
+
+        fn = knowledge_tool.search_knowledge
+        coro = getattr(fn, "coroutine", None)
+        text = await coro(query) if coro else fn.func(query)
+        return f"[本地库降级·{label}]\n{text}"
+    except Exception as e:  # noqa: BLE001
+        raise UpstreamError(f"{label}不可用，且本地库检索失败：{type(e).__name__}: {str(e)[:80]}")
+
+
+class DeliAuthError(AuthError):
+    """凭据缺失或失效（继承统一的 AuthError，便于包装层识别）。"""
+
+
+async def deli_law_search_items(keyword: str, top_k: int = 5) -> list:
+    """外部法规检索（MCP law-list），返回结构化条目。"""
+    from tools import deli_mcp
+
+    data = await deli_mcp.call_tool("law-list", {
+        "query": keyword, "pageNo": 1, "pageSize": top_k,
+        "sortField": "correlation", "sortOrder": "desc",
+    })
+    items = []
+    for r in data[:top_k]:
+        title = r.get("title") or r.get("name") or ""
+        content = (r.get("content") or r.get("lawDetailContent") or "").strip()
+        if r.get("id"):
+            if len(_LAW_CACHE) >= _LAW_CACHE_MAX:
+                _LAW_CACHE.pop(next(iter(_LAW_CACHE)))
+            _LAW_CACHE[str(r["id"])] = {"law": title, "text": content[:8000]}
+        items.append({
+            "law": re.sub(r"[（(]\d{4}[^)）]*[)）]$", "", title).strip() or title,
+            "article_no": "",
+            "text": content[:1200],
+            "score": 0.0,
+            "law_id": str(r.get("id") or ""),
+            "source": "external",
+        })
+    return items
+
+
 @tool
 async def search_law(keyword: str) -> str:
-    """搜索相关法律法规。当用户需要查找法律条文依据时使用此工具。输入参数为搜索关键词。"""
-    cred_error = _check_deli_credentials()
-    if cred_error:
-        return f"法规检索服务不可用：{cred_error}"
+    """检索法律法规条文（本地库优先，不足再补外部）。
+    仅用于：问法条内容、条号、效力、法律依据。
+    不要用于：案例/判例（用 search_case）、寒暄、合同起草（先追问）。
+    同一问题不要与 search_case 同时调用。"""
+    from tools.law_retrieval import retrieve_law
 
-    # 检查缓存
-    cache_key = _cache_key("search_law", keyword=keyword)
-    cached = deli_stats.get_cache(cache_key)
-    if cached:
-        deli_stats.record_call("search_law", 0.0, True)
-        return cached
-
-    headers = _get_deli_headers()
-    keywords = [keyword] if isinstance(keyword, str) else keyword
-    body = {
-        "pageNo": 1,
-        "pageSize": 5,
-        "sortField": "correlation",
-        "sortOrder": "desc",
-        "condition": {
-            "keywords": keywords,
-            "fieldName": "semantic"
-        }
-    }
-    start_time = time.time()
-    try:
-        data = await _async_post(DELI_LAW_URL, headers, body)
-        latency = (time.time() - start_time) * 1000
-        if not data or not isinstance(data, dict):
-            deli_stats.record_call("search_law", latency, False, "返回数据异常")
-            return "法规检索返回数据异常。"
-        body_data = data.get("body")
-        if not body_data or not isinstance(body_data, dict):
-            msg = data.get("msg", data.get("message", "未知错误"))
-            deli_stats.record_call("search_law", latency, False, msg)
-            return f"法规检索服务返回错误：{msg}"
-        results = body_data.get("data", [])
-        if not results:
-            deli_stats.record_call("search_law", latency, True)
-            return "未找到相关法规。"
-        formatted = []
-        for i, law in enumerate(results[:5], 1):
-            title = law.get("title", "未知法规")
-            law_id = law.get("id", "")
-            effectiveness = law.get("timelinessName", "未知效力")
-            level = law.get("levelName", "")
-            publish_date = law.get("publishDate", "")
-            publisher = law.get("publisherName", "")
-            formatted.append(f"{i}. {title}\n   效力: {effectiveness} | 级别: {level}\n   发布机关: {publisher} | 发布日期: {publish_date}\n   lawId: {law_id}")
-        result = "\n\n".join(formatted)
-        deli_stats.record_call("search_law", latency, True)
-        deli_stats.set_cache(cache_key, result)
-        return result
-    except urllib.error.HTTPError as e:
-        latency = (time.time() - start_time) * 1000
-        error_msg = f"HTTP {e.code}"
-        deli_stats.record_call("search_law", latency, False, error_msg)
-        if e.code in (401, 403):
-            return "法规检索服务认证失败，请检查DELI_APPID和DELI_SECRET配置。"
-        return f"法规检索服务暂时不可用，将使用纯AI分析。错误: HTTP {e.code}"
-    except Exception as e:
-        latency = (time.time() - start_time) * 1000
-        deli_stats.record_call("search_law", latency, False, str(e)[:100])
-        return f"法规检索服务暂时不可用，将使用纯AI分析。错误: {str(e)}"
+    result = await retrieve_law(keyword, top_k=5)
+    return {"items": result.get("items", []),
+            "source": (result.get("meta") or {}).get("source", ""),
+            "meta": result.get("meta") or {}}
 
 
 @tool
 async def get_law_detail(law_id: str) -> str:
-    """获取法规详情。当需要查看具体法规全文时使用此工具。输入参数为法规ID(lawId)。"""
-    cred_error = _check_deli_credentials()
-    if cred_error:
-        return f"法规详情服务不可用：{cred_error}"
+    """获取法规全文：优先用 law-list 已返回并缓存的全文，其次再查一次。"""
+    from tools import deli_mcp
 
-    # 检查缓存
-    cache_key = _cache_key("get_law_detail", law_id=law_id)
-    cached = deli_stats.get_cache(cache_key)
-    if cached:
-        deli_stats.record_call("get_law_detail", 0.0, True)
-        return cached
+    cached = _LAW_CACHE.get(str(law_id))
+    if cached and cached.get("text"):
+        return {"items": [{
+            "law": cached["law"], "article_no": "", "text": cached["text"],
+            "score": 0.0, "law_id": str(law_id), "source": "external",
+        }], "source": "external"}
 
-    headers = {
-        "appid": settings.DELI_APPID,
-        "secret": settings.DELI_SECRET,
-    }
-    params = {
-        "lawId": law_id,
-        "merge": "true"
-    }
-    start_time = time.time()
-    try:
-        data = await _async_get(DELI_LAW_INFO_URL, headers, params)
-        latency = (time.time() - start_time) * 1000
-        if not data or not isinstance(data, dict):
-            deli_stats.record_call("get_law_detail", latency, False, "返回数据异常")
-            return "法规详情返回数据异常。"
-        law_data = data.get("body", {})
-        if not law_data:
-            deli_stats.record_call("get_law_detail", latency, True)
-            return "未找到该法规详情。"
-        title = law_data.get("title", "未知法规")
-        content = law_data.get("lawDetailContent", "无内容")
-        effectiveness = law_data.get("timelinessName", "未知效力")
-        level = law_data.get("levelName", "")
-        result = f"法规名称: {title}\n效力级别: {effectiveness} | 级别: {level}\n\n{content[:3000]}"
-        deli_stats.record_call("get_law_detail", latency, True)
-        deli_stats.set_cache(cache_key, result)
-        return result
-    except urllib.error.HTTPError as e:
-        latency = (time.time() - start_time) * 1000
-        deli_stats.record_call("get_law_detail", latency, False, f"HTTP {e.code}")
-        if e.code in (401, 403):
-            return "法规详情服务认证失败，请检查DELI_APPID和DELI_SECRET配置。"
-        return f"法规详情获取失败。错误: HTTP {e.code}"
-    except Exception as e:
-        latency = (time.time() - start_time) * 1000
-        deli_stats.record_call("get_law_detail", latency, False, str(e)[:100])
-        return f"法规详情获取失败。错误: {str(e)}"
+    data = await deli_mcp.call_tool("law-list", {
+        "query": law_id, "pageNo": 1, "pageSize": 5,
+        "sortField": "correlation", "sortOrder": "desc",
+    })
+    for r in data:
+        if str(r.get("id") or "") == str(law_id) or law_id in str(r.get("title") or ""):
+            return {"items": [{
+                "law": r.get("title", ""),
+                "article_no": "",
+                "text": (r.get("content") or "")[:5000],
+                "score": 0.0,
+                "law_id": str(r.get("id") or law_id),
+                "source": "external",
+            }], "source": "external"}
+    return {"items": [], "source": "external"}
 
 
 @tool
-async def search_case(keyword: str) -> str:
-    """搜索相似案例。当用户需要查找相关法律案例时使用此工具。输入参数为搜索关键词。"""
+async def search_case(keyword: str) -> dict:
+    """检索相似案例（MCP case-list）。"""
     cred_error = _check_deli_credentials()
     if cred_error:
-        return f"案例检索服务不可用：{cred_error}"
+        raise NotConfiguredError(f"案例库未配置：{cred_error}")
 
-    # 检查缓存
-    cache_key = _cache_key("search_case", keyword=keyword)
-    cached = deli_stats.get_cache(cache_key)
-    if cached:
-        deli_stats.record_call("search_case", 0.0, True)
-        return cached
+    from tools import deli_mcp
 
-    headers = _get_deli_headers()
-    keywords = [keyword] if isinstance(keyword, str) else keyword
-    body = {
-        "pageNo": 1,
-        "pageSize": 5,
-        "sortField": "correlation",
-        "sortOrder": "desc",
-        "condition": {
-            "keywordArr": keywords
-        }
-    }
-    start_time = time.time()
-    try:
-        data = await _async_post(DELI_CASE_URL, headers, body)
-        latency = (time.time() - start_time) * 1000
-        if not data or not isinstance(data, dict):
-            deli_stats.record_call("search_case", latency, False, "返回数据异常")
-            return "案例检索返回数据异常。"
-        body_data = data.get("body")
-        if not body_data or not isinstance(body_data, dict):
-            msg = data.get("msg", data.get("message", "未知错误"))
-            deli_stats.record_call("search_case", latency, False, msg)
-            return f"案例检索服务返回错误：{msg}"
-        results = body_data.get("data", [])
-        if not results:
-            deli_stats.record_call("search_case", latency, True)
-            return "未找到相关案例。"
-        formatted = []
-        for i, case in enumerate(results[:5], 1):
-            title = case.get("title", "未知案例")
-            court = case.get("court", "未知法院")
-            date = case.get("judgementDate", "未知日期")
-            case_number = case.get("caseNumber", "")
-            cause = case.get("cause", "")
-            content = case.get("content", "")
-            summary = content[:500] if content else "无摘要"
-            formatted.append(f"{i}. {title}\n   案号: {case_number} | 法院: {court} | 日期: {date}\n   案由: {cause}\n   摘要: {summary}")
-        result = "\n\n".join(formatted)
-        deli_stats.record_call("search_case", latency, True)
-        deli_stats.set_cache(cache_key, result)
-        return result
-    except urllib.error.HTTPError as e:
-        latency = (time.time() - start_time) * 1000
-        deli_stats.record_call("search_case", latency, False, f"HTTP {e.code}")
-        if e.code in (401, 403):
-            return "案例检索服务认证失败，请检查DELI_APPID和DELI_SECRET配置。"
-        return f"案例检索服务暂时不可用，将使用纯AI分析。错误: HTTP {e.code}"
-    except Exception as e:
-        latency = (time.time() - start_time) * 1000
-        deli_stats.record_call("search_case", latency, False, str(e)[:100])
-        return f"案例检索服务暂时不可用，将使用纯AI分析。错误: {str(e)}"
+    data = await deli_mcp.call_tool("case-list", {
+        "query": keyword, "pageNo": 1, "pageSize": 5,
+        "sortField": "correlation", "sortOrder": "desc",
+    })
+    items = []
+    for c in data[:5]:
+        case_no = c.get("caseNumber") or c.get("caseNo") or ""
+        items.append({
+            "law": c.get("title") or "未知案例",
+            "article_no": case_no,
+            "text": (f"法院: {c.get('court', '')} | 日期: {c.get('judgementDate', '')} | "
+                     f"案由: {c.get('cause', '')} | 类型: {c.get('caseType', '')}\n"
+                     f"{(c.get('content') or '')[:600]}"),
+            "score": 0.0,
+            "law_id": str(c.get("id") or ""),
+            "source": "external",
+        })
+    return {"items": items, "source": "external"}
 
 
 def get_deli_tools():

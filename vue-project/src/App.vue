@@ -1952,6 +1952,8 @@
 
 <script setup>
 import { ref, computed, nextTick, onMounted, watch } from 'vue'
+import MarkdownIt from 'markdown-it'
+import DOMPurify from 'dompurify'
 import { useAuthStore } from './stores/auth'
 import { api } from './services/api'
 
@@ -2042,12 +2044,44 @@ const verticalScenarios = [
   { id: 'marriage', title: '婚姻与财产分割', icon: 'ph ph-gavel', tags: ['财产计算', '协议生成', '抚养权'] },
 ]
 
+const markdown = new MarkdownIt({
+  html: false,
+  breaks: true,
+  linkify: true,
+  typographer: false,
+})
+
+// 外部链接统一在新窗口打开，并加 rel 防护。
+markdown.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+  const targetIndex = tokens[idx].attrIndex('target')
+  if (targetIndex < 0) tokens[idx].attrPush(['target', '_blank'])
+  else tokens[idx].attrs[targetIndex][1] = '_blank'
+  const relIndex = tokens[idx].attrIndex('rel')
+  if (relIndex < 0) tokens[idx].attrPush(['rel', 'noopener noreferrer nofollow'])
+  else tokens[idx].attrs[relIndex][1] = 'noopener noreferrer nofollow'
+  return self.renderToken(tokens, idx, options)
+}
+
+// 聊天区不加载模型输出的图片，避免外部资源跟踪；保留 alt 文本。
+markdown.renderer.rules.image = (tokens, idx) => {
+  return markdown.utils.escapeHtml(tokens[idx].content || '')
+}
+
+const MARKDOWN_SANITIZE_CONFIG = {
+  USE_PROFILES: { html: true },
+  ADD_ATTR: ['target'],
+  ALLOW_DATA_ATTR: false,
+  FORBID_TAGS: [
+    'img', 'video', 'audio', 'iframe', 'object', 'embed', 'svg', 'math',
+    'form', 'input', 'button', 'textarea', 'select', 'style', 'link', 'meta',
+  ],
+}
+
 function renderMarkdown(text) {
-  return text
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-    .replace(/【(.*?)】/g, '<span style="color:#2563eb;font-weight:600">【$1】</span>')
-    .replace(/\n/g, '<br/>')
+  const source = typeof text === 'string' ? text : String(text ?? '')
+  if (!source) return ''
+  // markdown-it 负责 GFM 渲染，DOMPurify 负责最终的 HTML 白名单清洗。
+  return DOMPurify.sanitize(markdown.render(source), MARKDOWN_SANITIZE_CONFIG)
 }
 
 // Chat
@@ -3772,7 +3806,59 @@ watch(currentView, (val) => {
 .chat-msg-bubble { padding: 0.875rem; border-radius: 1rem; box-shadow: 0 1px 2px 0 rgba(0,0,0,.05); font-size: 0.875rem; line-height: 1.625; }
 .chat-msg-bubble.user { background: #2563eb; color: white; border-top-right-radius: 0.25rem; }
 .chat-msg-bubble.assistant { background: white; color: #1e293b; border-top-left-radius: 0.25rem; border: 1px solid #f1f5f9; }
-.chat-msg-content { white-space: pre-wrap; word-break: break-word; }
+.chat-msg-content { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+.chat-msg-content > :first-child { margin-top: 0; }
+.chat-msg-content > :last-child { margin-bottom: 0; }
+.chat-msg-content p { margin: 0.5rem 0; }
+.chat-msg-content h1, .chat-msg-content h2, .chat-msg-content h3, .chat-msg-content h4 {
+  margin: 1rem 0 0.5rem; font-weight: 700; line-height: 1.35; color: inherit;
+}
+.chat-msg-content h1 { font-size: 1.25rem; }
+.chat-msg-content h2 { font-size: 1.125rem; }
+.chat-msg-content h3 { font-size: 1rem; }
+.chat-msg-content h4 { font-size: 0.9375rem; }
+.chat-msg-content ul, .chat-msg-content ol { margin: 0.5rem 0; padding-left: 1.5rem; }
+.chat-msg-content ul { list-style: disc; }
+.chat-msg-content ol { list-style: decimal; }
+.chat-msg-content li { margin: 0.2rem 0; }
+.chat-msg-content li > p { margin: 0.25rem 0; }
+.chat-msg-content hr { border: 0; border-top: 1px solid #e2e8f0; margin: 1rem 0; }
+.chat-msg-content blockquote {
+  margin: 0.75rem 0; padding: 0.4rem 0.8rem; color: #475569;
+  border-left: 3px solid #93c5fd; background: #f8fafc; border-radius: 0 0.375rem 0.375rem 0;
+}
+.chat-msg-content code {
+  padding: 0.125rem 0.375rem; border-radius: 0.25rem; background: #f1f5f9;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8125rem;
+}
+.chat-msg-content pre {
+  margin: 0.75rem 0; padding: 0.75rem 1rem; overflow-x: auto;
+  background: #0f172a; color: #e2e8f0; border-radius: 0.5rem; font-size: 0.8125rem;
+}
+.chat-msg-content pre code { padding: 0; background: transparent; color: inherit; font-size: inherit; }
+.chat-msg-content table {
+  display: block; width: max-content; max-width: 100%; overflow-x: auto;
+  margin: 0.75rem 0; border-collapse: collapse; font-size: 0.8125rem;
+}
+.chat-msg-content th, .chat-msg-content td {
+  padding: 0.45rem 0.6rem; border: 1px solid #e2e8f0; text-align: left; vertical-align: top;
+}
+.chat-msg-content th { background: #f8fafc; font-weight: 600; }
+.chat-msg-content a { color: #2563eb; text-decoration: underline; }
+.chat-msg-bubble.user .chat-msg-content a { color: #dbeafe; }
+.chat-msg-bubble.user .chat-msg-content code,
+.chat-msg-bubble.user .chat-msg-content th { background: rgba(255,255,255,.16); color: #fff; }
+.chat-msg-bubble.user .chat-msg-content th,
+.chat-msg-bubble.user .chat-msg-content td { border-color: rgba(255,255,255,.32); }
+.chat-msg-bubble.user .chat-msg-content blockquote {
+  color: #eff6ff; background: rgba(255,255,255,.12); border-left-color: #bfdbfe;
+}
+.dark .chat-msg-content hr { border-color: #334155; }
+.dark .chat-msg-content blockquote { color: #cbd5e1; background: #0f172a; border-left-color: #60a5fa; }
+.dark .chat-msg-content code { background: #0f172a; color: #e2e8f0; }
+.dark .chat-msg-content th, .dark .chat-msg-content td { border-color: #334155; }
+.dark .chat-msg-content th { background: #0f172a; }
+.dark .chat-msg-content a { color: #60a5fa; }
 
 .typing-indicator { display: flex; align-items: center; gap: 0.375rem; padding: 0.75rem 1rem; }
 .typing-indicator .dot { width: 0.5rem; height: 0.5rem; background: #cbd5e1; border-radius: 9999px; animation: bounce 1s infinite; }

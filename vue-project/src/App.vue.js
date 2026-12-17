@@ -1,4 +1,6 @@
 import { ref, computed, nextTick, onMounted, watch } from 'vue';
+import MarkdownIt from 'markdown-it';
+import DOMPurify from 'dompurify';
 import { useAuthStore } from './stores/auth';
 import { api } from './services/api';
 function generateUUID() {
@@ -89,12 +91,45 @@ const verticalScenarios = [
     { id: 'compliance', title: '企业合规检查', icon: 'ph ph-buildings', tags: ['劳动合规', '数据安全', '反垄断'] },
     { id: 'marriage', title: '婚姻与财产分割', icon: 'ph ph-gavel', tags: ['财产计算', '协议生成', '抚养权'] },
 ];
+const markdown = new MarkdownIt({
+    html: false,
+    breaks: true,
+    linkify: true,
+    typographer: false,
+});
+// 外部链接统一在新窗口打开，并加 rel 防护。
+markdown.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+    const targetIndex = tokens[idx].attrIndex('target');
+    if (targetIndex < 0)
+        tokens[idx].attrPush(['target', '_blank']);
+    else
+        tokens[idx].attrs[targetIndex][1] = '_blank';
+    const relIndex = tokens[idx].attrIndex('rel');
+    if (relIndex < 0)
+        tokens[idx].attrPush(['rel', 'noopener noreferrer nofollow']);
+    else
+        tokens[idx].attrs[relIndex][1] = 'noopener noreferrer nofollow';
+    return self.renderToken(tokens, idx, options);
+};
+// 聊天区不加载模型输出的图片，避免外部资源跟踪；保留 alt 文本。
+markdown.renderer.rules.image = (tokens, idx) => {
+    return markdown.utils.escapeHtml(tokens[idx].content || '');
+};
+const MARKDOWN_SANITIZE_CONFIG = {
+    USE_PROFILES: { html: true },
+    ADD_ATTR: ['target'],
+    ALLOW_DATA_ATTR: false,
+    FORBID_TAGS: [
+        'img', 'video', 'audio', 'iframe', 'object', 'embed', 'svg', 'math',
+        'form', 'input', 'button', 'textarea', 'select', 'style', 'link', 'meta',
+    ],
+};
 function renderMarkdown(text) {
-    return text
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-        .replace(/【(.*?)】/g, '<span style="color:#2563eb;font-weight:600">【$1】</span>')
-        .replace(/\n/g, '<br/>');
+    const source = typeof text === 'string' ? text : String(text ?? '');
+    if (!source)
+        return '';
+    // markdown-it 负责 GFM 渲染，DOMPurify 负责最终的 HTML 白名单清洗。
+    return DOMPurify.sanitize(markdown.render(source), MARKDOWN_SANITIZE_CONFIG);
 }
 // Chat
 const chatMessages = ref([{ role: 'assistant', content: '您好！我是小律，律枢 AI 的法律助手，可以为您解答法律问题、检索案例和法规。请描述您的法律问题。' }]);
@@ -1730,6 +1765,7 @@ function onProviderChange() {
     if (info.default_model)
         llmModelName.value = info.default_model;
     llmApiKey.value = '';
+    apiKeyMasked.value = '';
     apiKeyValidation.value = null;
 }
 async function loadProviders() { try {
@@ -1838,7 +1874,11 @@ async function handleAuth() {
         isAuthLoading.value = false;
     }
 }
-function handleLogout() {
+async function handleLogout() {
+    try {
+        await api.logout();
+    }
+    catch (e) { /* 令牌已失效时仍清理本地状态 */ }
     authStore.logout();
     currentView.value = 'dashboard';
     chatMessages.value = [{ role: 'assistant', content: '您好！我是小律，律枢 AI 的法律助手，可以为您解答法律问题、检索案例和法规。请描述您的法律问题。' }];
